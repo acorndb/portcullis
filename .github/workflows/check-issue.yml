@@ -1,0 +1,199 @@
+name: "Check Issue Format"
+
+on:
+  issues:
+    types:
+      - opened
+      - edited
+
+permissions:
+  issues: write
+
+jobs:
+  check-issue-format:
+    runs-on: ubuntu-latest
+    if: github.event.issue.user.type != 'Bot'
+    steps:
+      - name: Validate v4 version requirement and issue title format
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const issue = context.payload.issue;
+            const title = (issue.title || '').trim();
+            const body = issue.body || '';
+            const labelNames = (issue.labels || []).map((l) => l.name);
+            const hasInvalidLabel = labelNames.includes('invalid-format');
+            const hasV3EolLabel = labelNames.includes('v3-eol');
+            const hasV4Label = labelNames.includes('v4');
+
+            // Extract section text from GitHub Issue Form markdown headings
+            const getSection = (headingPattern) => {
+              const re = new RegExp(`###\\s+[^\\n]*${headingPattern}[^\\n]*\\r?\\n+([\\s\\S]*?)(?=\\r?\\n###\\s+|$)`, 'i');
+              const m = body.match(re);
+              return m ? m[1].trim() : '';
+            };
+
+            const majorVersionVal = getSection('Major Version|Target Version|主版本|目标版本');
+            const exactVersionVal = getSection('Exact Portcullis v4 Version|Portcullis Version|具体 v4 版本号|Portcullis 版本');
+
+            const isLegacyVersionSelected =
+              /v3\s+or\s+earlier|EOL\s*-\s*Not\s+Maintained|已停止维护/i.test(majorVersionVal) ||
+              (!majorVersionVal && /(?:^|\s)v?[123]\.\d+/i.test(exactVersionVal)) ||
+              (/(?:^|\s)v?[123]\.\d+/i.test(exactVersionVal) && !/v?4\./i.test(exactVersionVal));
+
+            const isMissingV4Selection =
+              majorVersionVal !== '' && !/^v4\b/i.test(majorVersionVal);
+
+            // 1. Enforce Portcullis v4 only (auto-close legacy v3 or earlier issues)
+            if (isLegacyVersionSelected || isMissingV4Selection) {
+              if (!hasV3EolLabel) {
+                await github.rest.issues.createComment({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  issue_number: issue.number,
+                  body: [
+                    `Hi @${issue.user.login}, thanks for reaching out!`,
+                    '',
+                    '**Portcullis v3 and earlier versions are End-of-Life and are no longer maintained.** This repository only accepts issues for **Portcullis v4 (`v4.x`)**.',
+                    '- 📖 Official v4 Documentation: https://docs.portcullis.example',
+                    '- 🔄 v3 → v4 Migration Guide: https://docs.portcullis.example/en/operations/migration-v3-to-v4',
+                    '- 🚀 Latest v4 Release: https://github.com/acorndb/portcullis/releases',
+                    '',
+                    '---',
+                    '',
+                    `你好 @${issue.user.login}，感谢反馈！`,
+                    '',
+                    '**Portcullis v3 及更早版本已停止维护，不再受理 v3 相关 Issue。** 本仓库仅维护并受理 **Portcullis v4（`v4.x`）** 的问题与建议。',
+                    '- 📖 Portcullis v4 官方文档：https://docs.portcullis.example',
+                    '- 🔄 v3 → v4 升级迁移指南：https://docs.portcullis.example/operations/migration-v3-to-v4',
+                    '- 🚀 最新 v4 版本发布：https://github.com/acorndb/portcullis/releases',
+                    '',
+                    '_If you selected the wrong version by mistake and are running Portcullis v4, please update the version fields in this issue to `v4` and it will be reopened automatically. / 如果您误选了版本且实际运行的是 Portcullis v4，请修改本 Issue 中的版本信息为 `v4`，系统将自动重新打开。_',
+                  ].join('\n'),
+                });
+              }
+
+              await github.rest.issues.addLabels({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: issue.number,
+                labels: ['v3-eol'],
+              });
+
+              if (hasV4Label) {
+                try {
+                  await github.rest.issues.removeLabel({
+                    owner: context.repo.owner,
+                    repo: context.repo.repo,
+                    issue_number: issue.number,
+                    name: 'v4',
+                  });
+                } catch (err) {
+                  if (err.status !== 404) throw err;
+                }
+              }
+
+              if (issue.state !== 'closed') {
+                await github.rest.issues.update({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  issue_number: issue.number,
+                  state: 'closed',
+                  state_reason: 'not_planned',
+                });
+              }
+              return;
+            }
+
+            // If previously closed as v3-eol and edited to v4, clean up v3-eol label
+            if (context.payload.action === 'edited' && hasV3EolLabel) {
+              try {
+                await github.rest.issues.removeLabel({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  issue_number: issue.number,
+                  name: 'v3-eol',
+                });
+              } catch (err) {
+                if (err.status !== 404) throw err;
+              }
+            }
+
+            // 2. Enforce [Bug]: / [Feature]: title format
+            const validTitleRegex = /^\[(Bug|Feature)\]:?\s+\S+/;
+            if (!validTitleRegex.test(title)) {
+              if (!hasInvalidLabel) {
+                await github.rest.issues.createComment({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  issue_number: issue.number,
+                  body: [
+                    `Hi @${issue.user.login}, thanks for reaching out!`,
+                    '',
+                    'Please use a clear title starting with `[Bug]: ` or `[Feature]: ` (for example: `[Bug]: AI precheck times out on PostgreSQL 17` or `[Feature]: Add ClickHouse dialect support`).',
+                    'For usage, deployment, or v3→v4 migration questions, please post in [GitHub Discussions (Q&A)](https://github.com/acorndb/portcullis/discussions/new?category=q-a).',
+                    '',
+                    '---',
+                    '',
+                    `你好 @${issue.user.login}，感谢反馈！`,
+                    '',
+                    '请使用规范的标题前缀 `[Bug]: ` 或 `[Feature]: ` 并补充简要描述（例如：`[Bug]: PostgreSQL 17 预审超时` 或 `[Feature]: 支持 ClickHouse 方言`）。',
+                    '如果属于部署配置、使用咨询或 v3 升级问题，请移步 [GitHub Discussions 问答区](https://github.com/acorndb/portcullis/discussions/new?category=q-a)。',
+                    '',
+                    '_Once you update the title to match the format, this issue will be reopened automatically. / 修改为规范标题后，本 Issue 将自动重新打开。_',
+                  ].join('\n'),
+                });
+              }
+
+              await github.rest.issues.addLabels({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: issue.number,
+                labels: ['invalid-format'],
+              });
+
+              if (issue.state !== 'closed') {
+                await github.rest.issues.update({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  issue_number: issue.number,
+                  state: 'closed',
+                  state_reason: 'not_planned',
+                });
+              }
+              return;
+            }
+
+            // 3. Valid v4 issue: ensure `v4` label is present and reopen if previously closed by this bot
+            if (!hasV4Label) {
+              await github.rest.issues.addLabels({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: issue.number,
+                labels: ['v4'],
+              });
+            }
+
+            if (context.payload.action === 'edited' && (hasInvalidLabel || hasV3EolLabel)) {
+              if (hasInvalidLabel) {
+                try {
+                  await github.rest.issues.removeLabel({
+                    owner: context.repo.owner,
+                    repo: context.repo.repo,
+                    issue_number: issue.number,
+                    name: 'invalid-format',
+                  });
+                } catch (err) {
+                  if (err.status !== 404) throw err;
+                }
+              }
+
+              if (issue.state === 'closed') {
+                await github.rest.issues.update({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  issue_number: issue.number,
+                  state: 'open',
+                });
+              }
+            }

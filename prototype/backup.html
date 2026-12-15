@@ -1,0 +1,440 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>备份 · Portcullis 原型</title>
+  <link rel="stylesheet" href="styles.css?v=3" />
+</head>
+<body class="">
+  <div class="app">
+    <aside class="sidebar">
+    <div class="brand"><div class="logo"></div><span class="brand-name">Portcullis</span></div>
+    <nav class="nav">
+      <div class="nav-top"><a class="nav-item " href="home.html" title="首页"><svg class="" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 10 9-7 9 7v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/><path d="M9 21V12h6v9"/></svg><span>首页</span></a></div><div class="nav-sep"></div>
+      <div class="nav-group-block  " data-group="workbench">
+        <button class="nav-group-toggle" type="button" aria-expanded="true">
+          <span>工作台</span>
+          <span class="group-badge">2</span>
+          <svg class="chev" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+        </button>
+        <div class="nav-items"><div class="nav-items-inner">
+        <a class="nav-item " href="workbench-tickets.html" title="工单管理"><svg class="" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6"/><path d="M8 13h8M8 17h5"/></svg><span>工单管理</span><span class="nav-badge">2</span></a>
+        <a class="nav-item " href="query-console.html" title="SQL 查询"><svg class="" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m16 18 6-6-6-6M8 6l-6 6 6 6"/></svg><span>SQL 查询</span></a>
+        </div></div>
+      </div>
+      <div class="nav-group-block  " data-group="audit">
+        <button class="nav-group-toggle" type="button" aria-expanded="true">
+          <span>审计</span>
+          
+          <svg class="chev" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+        </button>
+        <div class="nav-items"><div class="nav-items-inner">
+        <a class="nav-item " href="audit-records.html" title="审计记录"><svg class="" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-8 9-4.5-1.5-8-4-8-9V5l8-3 8 3Z"/><path d="m9 12 2 2 4-4"/></svg><span>审计记录</span></a>
+        </div></div>
+      </div>
+      <div class="nav-group-block admin-only " data-group="admin">
+        <button class="nav-group-toggle" type="button" aria-expanded="true">
+          <span>管理</span>
+          
+          <svg class="chev" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+        </button>
+        <div class="nav-items"><div class="nav-items-inner">
+        <a class="nav-item " href="admin-diagnostics.html" title="SQL 诊断"><svg class="" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg><span>SQL 诊断</span></a>
+        <a class="nav-item " href="admin-users.html" title="用户"><svg class="" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg><span>用户</span></a>
+        <a class="nav-item " href="datasource-access.html" title="数据源"><svg class="" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v6c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 11v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/></svg><span>数据源</span></a>
+        <a class="nav-item " href="admin-flows.html" title="流程"><svg class="" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="8" height="8" x="3" y="3" rx="2"/><path d="M7 11v4a2 2 0 0 0 2 2h4"/><rect width="8" height="8" x="13" y="13" rx="2"/></svg><span>流程</span></a>
+        <a class="nav-item " href="admin-groups.html" title="权限组"><svg class="" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-8 9-4.5-1.5-8-4-8-9V5l8-3 8 3Z"/><path d="m9 12 2 2 4-4"/></svg><span>权限组</span></a>
+        <a class="nav-item " href="admin-announcements.html" title="公告管理"><svg class="" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 11 18-5v12L3 14v-3Z"/><path d="M11.6 16.8a3 3 0 1 1-5.8-1.6"/></svg><span>公告管理</span></a>
+        <a class="nav-item " href="admin-settings.html" title="系统设置"><svg class="" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2Z"/><circle cx="12" cy="12" r="3"/></svg><span>系统设置</span></a>
+        </div></div>
+      </div>
+      <div class="nav-group-block  dba-only" data-group="backup">
+        <button class="nav-group-toggle" type="button" aria-expanded="true">
+          <span>备份恢复</span>
+          
+          <svg class="chev" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+        </button>
+        <div class="nav-items"><div class="nav-items-inner">
+        <a class="nav-item active" href="backup.html" title="备份"><svg class="" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/></svg><span>备份</span></a>
+        <a class="nav-item " href="restore.html" title="恢复"><svg class="" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg><span>恢复</span></a>
+        </div></div>
+      </div>
+      <div class="nav-group-block admin-only " data-group="review">
+        <button class="nav-group-toggle" type="button" aria-expanded="true">
+          <span>审核引擎</span>
+          
+          <svg class="chev" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+        </button>
+        <div class="nav-items"><div class="nav-items-inner">
+        <a class="nav-item " href="review-providers.html" title="Provider管理"><svg class="" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="7.5" cy="15.5" r="5.5"/><path d="m21 2-9.6 9.6"/><path d="m15.5 7.5 3 3L22 7l-3-3"/></svg><span>Provider管理</span></a>
+        <a class="nav-item " href="review-skills.html" title="审核技能"><svg class="" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg><span>审核技能</span></a>
+        <a class="nav-item " href="review-knowledge.html" title="内部经验"><svg class="" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2Z"/></svg><span>内部经验</span></a>
+        <a class="nav-item " href="review-budget.html" title="AI预算"><svg class="" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" x2="12" y1="2" y2="22"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg><span>AI预算</span></a>
+        <a class="nav-item " href="review-rulesets.html" title="规则集"><svg class="" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z"/><path d="m22 12.5-9.17 4.16a2 2 0 0 1-1.66 0L2 12.5"/><path d="m22 17.5-9.17 4.16a2 2 0 0 1-1.66 0L2 17.5"/></svg><span>规则集</span></a>
+        </div></div>
+      </div>
+    </nav>
+    <div class="sidebar-foot">
+      <div class="avatar">林</div>
+      <div class="who">
+        <b>林晓</b>
+        <span class="role-label">平台管理员</span>
+        <button class="role-switch" type="button" data-role-toggle title="原型：切换管理员 / DBA / 普通用户视角">切换视角</button>
+      </div>
+    </div>
+  </aside>
+    <div class="main">
+      <header class="topbar">
+    <button class="icon-btn" type="button" data-sidebar-toggle aria-label="折叠侧边栏" title="折叠侧边栏"><svg class="" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/></svg></button>
+    <div class="global-search"><svg class="" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg><span>搜索页面或输入命令…</span><kbd>⌘K</kbd></div>
+    <div class="top-actions">
+      <a class="version-link" href="#" data-toast="原型：打开更新日志">
+        <svg class="" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-8 9-4.5-1.5-8-4-8-9V5l8-3 8 3Z"/><path d="m9 12 2 2 4-4"/></svg>
+        <span>v4.0.0-rc.12</span>
+        <span class="version-sep">·</span>
+        <span class="version-ok"><span class="dot-ok"></span>已是最新</span>
+        <span class="version-sep">·</span>
+        <span>更新日志 →</span>
+      </a>
+      <button class="icon-btn" aria-label="外观"><svg class="" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg></button>
+      <button class="icon-btn lang-btn" aria-label="语言">文A <svg class="" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
+      <a class="avatar sm" href="profile.html" title="个人中心">林</a>
+    </div>
+  </header>
+      <div class="content ">
+        
+  <div class="page-head">
+    <div><h1 class="page-title">备份</h1></div>
+    <div class="page-actions"><button class="btn btn-primary" data-toast="原型：新建备份策略"><svg class="" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>新建备份策略</button></div>
+  </div>
+  <div class="card" style="margin-bottom:12px">
+    <div class="card-body row" style="gap:8px;padding:12px 14px">
+      <span class="chip blue"><svg class="" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/></svg>启用策略 2 个</span>
+      <span class="chip">近 24h 备份 8 次 · 成功 7 · 进行中 1</span>
+      <span class="chip">备份集 18 个 · 占用 1.8 TB</span>
+      <span class="chip">可恢复至 11-28 04:36</span>
+      <div class="grow"></div>
+      <span class="muted-2" style="font-size:11.5px">最近扫描：今天 10:42</span>
+    </div>
+  </div>
+  <div class="card">
+    <div class="section-head">
+      <span class="section-title">备份策略</span>
+      <span class="badge badge-gray">3</span>
+    </div>
+    <div class="policy-grid">
+      
+  <div class="card policy-card">
+    <div class="card-head">
+      <div>
+        <div class="card-title">核心业务每日全量</div>
+        <div class="card-sub" style="margin-top:3px">MySQL · 生产库</div>
+      </div>
+      <div class="grow"></div>
+      <span class="badge badge-green">启用</span>
+    </div>
+    <div class="card-body">
+      <div class="policy-meta"><span class="k">适用数据库</span><span class="v">demo_shop<br/>demo_billing</span></div>
+      <div class="policy-meta"><span class="k">备份方式</span><span class="v">全量 + binlog 归档</span></div>
+      <div class="policy-meta"><span class="k">调度</span><span class="v">每天 02:00</span></div>
+      <div class="policy-meta"><span class="k">保留期</span><span class="v">30 天（全量保留 7 份）</span></div>
+      <div class="policy-meta"><span class="k">存储位置</span><span class="v">本地 NFS · /backup/mysql</span></div>
+      <div class="policy-meta"><span class="k">最近一次</span><span class="v"><span class="badge badge-green">成功</span> 今天 02:04</span></div>
+    </div>
+    <div class="policy-foot">
+      <button class="btn btn-sm" data-toast="原型：已提交一次手动备份">立即备份</button>
+      <button class="btn btn-sm btn-ghost" data-toast="原型：编辑策略「核心业务每日全量」">编辑</button>
+      <div class="grow"></div>
+      <a class="btn-link" href="#" data-toast="原型：查看该策略的执行历史">历史 →</a>
+    </div>
+  </div>
+      
+  <div class="card policy-card">
+    <div class="card-head">
+      <div>
+        <div class="card-title">分析库每周全量</div>
+        <div class="card-sub" style="margin-top:3px">PostgreSQL · 生产库</div>
+      </div>
+      <div class="grow"></div>
+      <span class="badge badge-green">启用</span>
+    </div>
+    <div class="card-body">
+      <div class="policy-meta"><span class="k">适用数据库</span><span class="v">demo_analytics</span></div>
+      <div class="policy-meta"><span class="k">备份方式</span><span class="v">全量 + WAL 归档</span></div>
+      <div class="policy-meta"><span class="k">调度</span><span class="v">每周日 03:00</span></div>
+      <div class="policy-meta"><span class="k">保留期</span><span class="v">90 天</span></div>
+      <div class="policy-meta"><span class="k">存储位置</span><span class="v">对象存储 · s3://ops-pg</span></div>
+      <div class="policy-meta"><span class="k">最近一次</span><span class="v"><span class="badge badge-green">成功</span> 11-30 03:08</span></div>
+    </div>
+    <div class="policy-foot">
+      <button class="btn btn-sm" data-toast="原型：已提交一次手动备份">立即备份</button>
+      <button class="btn btn-sm btn-ghost" data-toast="原型：编辑策略「分析库每周全量」">编辑</button>
+      <div class="grow"></div>
+      <a class="btn-link" href="#" data-toast="原型：查看该策略的执行历史">历史 →</a>
+    </div>
+  </div>
+      
+  <div class="card policy-card">
+    <div class="card-head">
+      <div>
+        <div class="card-title">测试库每日全量</div>
+        <div class="card-sub" style="margin-top:3px">MySQL · 测试环境</div>
+      </div>
+      <div class="grow"></div>
+      <span class="badge badge-gray">已暂停</span>
+    </div>
+    <div class="card-body">
+      <div class="policy-meta"><span class="k">适用数据库</span><span class="v">demo_crm</span></div>
+      <div class="policy-meta"><span class="k">备份方式</span><span class="v">全量</span></div>
+      <div class="policy-meta"><span class="k">调度</span><span class="v">每天 04:00</span></div>
+      <div class="policy-meta"><span class="k">保留期</span><span class="v">7 天</span></div>
+      <div class="policy-meta"><span class="k">存储位置</span><span class="v">本地磁盘 · /data/backup</span></div>
+      <div class="policy-meta"><span class="k">最近一次</span><span class="v"><span class="badge badge-red">失败</span> 11-29 04:01</span></div>
+    </div>
+    <div class="policy-foot">
+      <button class="btn btn-sm" data-toast="原型：已提交一次手动备份">立即备份</button>
+      <button class="btn btn-sm btn-ghost" data-toast="原型：编辑策略「测试库每日全量」">编辑</button>
+      <div class="grow"></div>
+      <a class="btn-link" href="#" data-toast="原型：查看该策略的执行历史">历史 →</a>
+    </div>
+  </div>
+    </div>
+
+    <div class="section-head with-rule">
+      <span class="section-title">备份列表</span>
+      <span class="badge badge-gray">18</span>
+      <div class="grow"></div>
+      <div class="input-search" style="width:200px"><svg class="" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg><input class="input" placeholder="搜索备份集或数据库…" /></div>
+      <select class="select" style="width:150px;height:30px" aria-label="数据库">
+        <option>全部数据库</option>
+        <option>demo_shop</option>
+        <option>demo_billing</option>
+        <option>demo_analytics</option>
+        <option>demo_crm</option>
+      </select>
+    </div>
+    <div class="card-body row" style="padding:0 16px 12px">
+      <div class="kind-filters">
+        <span class="chip active" data-kind-filter="all" data-kind-table="#backup-table">全部 18</span>
+        <span class="chip " data-kind-filter="data" data-kind-table="#backup-table">数据备份 11</span>
+        <span class="chip " data-kind-filter="log" data-kind-table="#backup-table">日志备份 3</span>
+        <span class="chip " data-kind-filter="secondary" data-kind-table="#backup-table">二次备份 2</span>
+        <span class="chip " data-kind-filter="cleanup" data-kind-table="#backup-table">清理任务 2</span>
+      </div>
+    </div>
+    <div class="table-wrap">
+      <table class="table" id="backup-table" data-paginate="10">
+        <thead><tr><th>备份集</th><th>所属数据库</th><th>备份方式</th><th>开始时间</th><th>结束时间</th><th>可恢复时间点</th><th>二次备份</th><th>状态</th><th>操作</th></tr></thead>
+        <tbody>
+          
+  <tr data-kind="data">
+    <td><div class="td-strong mono" style="font-size:11.5px">BS-20261202-0086</div><div class="td-sub">任务 #118</div></td>
+    <td><div class="td-strong mono" style="font-size:12px">demo_shop</div><div class="td-sub">MySQL 8.0 · 127.0.0.1:3306 · shop</div></td>
+    <td>全量</td>
+    <td class="muted-2">12-02 04:32:16</td>
+    <td class="muted-2">12-02 04:37:36</td>
+    <td>12-02 04:37:35</td>
+    <td><span class="badge badge-blue">是</span></td>
+    <td><span class="badge badge-green">已完成</span></td>
+    <td class="nowrap"><a class="link" href="#" data-toast="原型：从 BS-20261202-0086 发起恢复">恢复</a> <span class="muted-2">·</span> <a class="link" href="#" data-toast="原型：下载备份文件（DBA）">下载</a></td>
+  </tr>
+  <tr data-kind="data">
+    <td><div class="td-strong mono" style="font-size:11.5px">BS-20261202-0085</div><div class="td-sub">任务 #117</div></td>
+    <td><div class="td-strong mono" style="font-size:12px">demo_billing</div><div class="td-sub">MySQL 8.0 · 127.0.0.1:3306 · billing</div></td>
+    <td>增量</td>
+    <td class="muted-2">12-02 04:32:15</td>
+    <td class="muted-2">12-02 04:36:52</td>
+    <td>12-02 04:36:51</td>
+    <td><span class="muted-2">否</span></td>
+    <td><span class="badge badge-green">已完成</span></td>
+    <td class="nowrap"><a class="link" href="#" data-toast="原型：从 BS-20261202-0085 发起恢复">恢复</a> <span class="muted-2">·</span> <a class="link" href="#" data-toast="原型：下载备份文件（DBA）">下载</a></td>
+  </tr>
+  <tr data-kind="data">
+    <td><div class="td-strong mono" style="font-size:11.5px">BS-20261202-0084</div><div class="td-sub">任务 #116</div></td>
+    <td><div class="td-strong mono" style="font-size:12px">demo_shop</div><div class="td-sub">MySQL 8.0 · 127.0.0.1:3306 · shop</div></td>
+    <td>增量</td>
+    <td class="muted-2">12-02 04:02:11</td>
+    <td class="muted-2">12-02 04:06:40</td>
+    <td>12-02 04:06:39</td>
+    <td><span class="badge badge-blue">是</span></td>
+    <td><span class="badge badge-green">已完成</span></td>
+    <td class="nowrap"><a class="link" href="#" data-toast="原型：从 BS-20261202-0084 发起恢复">恢复</a> <span class="muted-2">·</span> <a class="link" href="#" data-toast="原型：下载备份文件（DBA）">下载</a></td>
+  </tr>
+  <tr data-kind="data">
+    <td><div class="td-strong mono" style="font-size:11.5px">BS-20261202-0083</div><div class="td-sub">任务 #115</div></td>
+    <td><div class="td-strong mono" style="font-size:12px">demo_crm</div><div class="td-sub">MySQL 8.0 · 10.20.3.15:3306 · crm</div></td>
+    <td>全量</td>
+    <td class="muted-2">12-02 04:01:02</td>
+    <td class="muted-2">12-02 04:03:18</td>
+    <td>12-02 04:03:17</td>
+    <td><span class="muted-2">否</span></td>
+    <td><span class="badge badge-green">已完成</span></td>
+    <td class="nowrap"><a class="link" href="#" data-toast="原型：从 BS-20261202-0083 发起恢复">恢复</a> <span class="muted-2">·</span> <a class="link" href="#" data-toast="原型：下载备份文件（DBA）">下载</a></td>
+  </tr>
+  <tr data-kind="log">
+    <td><div class="td-strong mono" style="font-size:11.5px">BS-LOG-20261202-0042</div><div class="td-sub">任务 #114</div></td>
+    <td><div class="td-strong mono" style="font-size:12px">demo_shop</div><div class="td-sub">MySQL 8.0 · binlog 归档</div></td>
+    <td>日志</td>
+    <td class="muted-2">12-02 04:00:00</td>
+    <td class="muted-2">12-02 04:30:00</td>
+    <td>12-02 04:30:00</td>
+    <td><span class="muted-2">否</span></td>
+    <td><span class="badge badge-green">已完成</span></td>
+    <td class="nowrap"><a class="link" href="#" data-toast="原型：从 BS-LOG-20261202-0042 发起恢复">恢复</a> <span class="muted-2">·</span> <a class="link" href="#" data-toast="原型：下载备份文件（DBA）">下载</a></td>
+  </tr>
+  <tr data-kind="log">
+    <td><div class="td-strong mono" style="font-size:11.5px">BS-LOG-20261202-0041</div><div class="td-sub">任务 #113</div></td>
+    <td><div class="td-strong mono" style="font-size:12px">demo_billing</div><div class="td-sub">MySQL 8.0 · binlog 归档</div></td>
+    <td>日志</td>
+    <td class="muted-2">12-02 04:00:00</td>
+    <td class="muted-2">12-02 04:30:00</td>
+    <td>12-02 04:30:00</td>
+    <td><span class="muted-2">否</span></td>
+    <td><span class="badge badge-blue">进行中</span></td>
+    <td class="nowrap"><a class="link" href="#" data-toast="原型：从 BS-LOG-20261202-0041 发起恢复">恢复</a> <span class="muted-2">·</span> <a class="link" href="#" data-toast="原型：下载备份文件（DBA）">下载</a></td>
+  </tr>
+  <tr data-kind="data">
+    <td><div class="td-strong mono" style="font-size:11.5px">BS-20261201-0082</div><div class="td-sub">任务 #112</div></td>
+    <td><div class="td-strong mono" style="font-size:12px">demo_shop</div><div class="td-sub">MySQL 8.0 · 127.0.0.1:3306 · shop</div></td>
+    <td>全量</td>
+    <td class="muted-2">12-01 04:32:10</td>
+    <td class="muted-2">12-01 04:37:44</td>
+    <td>12-01 04:37:43</td>
+    <td><span class="badge badge-blue">是</span></td>
+    <td><span class="badge badge-green">已完成</span></td>
+    <td class="nowrap"><a class="link" href="#" data-toast="原型：从 BS-20261201-0082 发起恢复">恢复</a> <span class="muted-2">·</span> <a class="link" href="#" data-toast="原型：下载备份文件（DBA）">下载</a></td>
+  </tr>
+  <tr data-kind="data">
+    <td><div class="td-strong mono" style="font-size:11.5px">BS-20261201-0081</div><div class="td-sub">任务 #111</div></td>
+    <td><div class="td-strong mono" style="font-size:12px">demo_billing</div><div class="td-sub">MySQL 8.0 · 127.0.0.1:3306 · billing</div></td>
+    <td>全量</td>
+    <td class="muted-2">12-01 04:32:09</td>
+    <td class="muted-2">12-01 04:37:01</td>
+    <td>12-01 04:37:00</td>
+    <td><span class="muted-2">否</span></td>
+    <td><span class="badge badge-green">已完成</span></td>
+    <td class="nowrap"><a class="link" href="#" data-toast="原型：从 BS-20261201-0081 发起恢复">恢复</a> <span class="muted-2">·</span> <a class="link" href="#" data-toast="原型：下载备份文件（DBA）">下载</a></td>
+  </tr>
+  <tr data-kind="data">
+    <td><div class="td-strong mono" style="font-size:11.5px">BS-20261130-0080</div><div class="td-sub">任务 #110</div></td>
+    <td><div class="td-strong mono" style="font-size:12px">demo_analytics</div><div class="td-sub">PostgreSQL 16 · 10.20.3.21:5432 · analytics</div></td>
+    <td>全量</td>
+    <td class="muted-2">11-30 03:02:00</td>
+    <td class="muted-2">11-30 03:08:12</td>
+    <td>11-30 03:08:11</td>
+    <td><span class="muted-2">否</span></td>
+    <td><span class="badge badge-green">已完成</span></td>
+    <td class="nowrap"><a class="link" href="#" data-toast="原型：从 BS-20261130-0080 发起恢复">恢复</a> <span class="muted-2">·</span> <a class="link" href="#" data-toast="原型：下载备份文件（DBA）">下载</a></td>
+  </tr>
+  <tr data-kind="log">
+    <td><div class="td-strong mono" style="font-size:11.5px">BS-LOG-20261130-0040</div><div class="td-sub">任务 #109</div></td>
+    <td><div class="td-strong mono" style="font-size:12px">demo_analytics</div><div class="td-sub">PostgreSQL 16 · WAL 归档</div></td>
+    <td>日志</td>
+    <td class="muted-2">11-30 03:00:00</td>
+    <td class="muted-2">11-30 03:10:00</td>
+    <td>11-30 03:10:00</td>
+    <td><span class="muted-2">否</span></td>
+    <td><span class="badge badge-green">已完成</span></td>
+    <td class="nowrap"><a class="link" href="#" data-toast="原型：从 BS-LOG-20261130-0040 发起恢复">恢复</a> <span class="muted-2">·</span> <a class="link" href="#" data-toast="原型：下载备份文件（DBA）">下载</a></td>
+  </tr>
+  <tr data-kind="secondary">
+    <td><div class="td-strong mono" style="font-size:11.5px">BS-2ND-20261202-0009</div><div class="td-sub">任务 #108</div></td>
+    <td><div class="td-strong mono" style="font-size:12px">demo_shop</div><div class="td-sub">全量备份集 → 异地对象存储</div></td>
+    <td>二次备份</td>
+    <td class="muted-2">12-02 05:10:02</td>
+    <td class="muted-2">12-02 05:42:18</td>
+    <td>—</td>
+    <td><span class="muted-2">否</span></td>
+    <td><span class="badge badge-green">已完成</span></td>
+    <td class="nowrap"><a class="link" href="#" data-toast="原型：查看二次备份详情">查看</a></td>
+  </tr>
+  <tr data-kind="secondary">
+    <td><div class="td-strong mono" style="font-size:11.5px">BS-2ND-20261201-0008</div><div class="td-sub">任务 #107</div></td>
+    <td><div class="td-strong mono" style="font-size:12px">demo_billing</div><div class="td-sub">全量备份集 → 异地对象存储</div></td>
+    <td>二次备份</td>
+    <td class="muted-2">12-01 05:10:01</td>
+    <td class="muted-2">12-01 05:39:47</td>
+    <td>—</td>
+    <td><span class="muted-2">否</span></td>
+    <td><span class="badge badge-green">已完成</span></td>
+    <td class="nowrap"><a class="link" href="#" data-toast="原型：查看二次备份详情">查看</a></td>
+  </tr>
+  <tr data-kind="data">
+    <td><div class="td-strong mono" style="font-size:11.5px">BS-20261130-0079</div><div class="td-sub">任务 #106</div></td>
+    <td><div class="td-strong mono" style="font-size:12px">demo_shop</div><div class="td-sub">MySQL 8.0 · 127.0.0.1:3306 · shop</div></td>
+    <td>全量</td>
+    <td class="muted-2">11-30 04:32:08</td>
+    <td class="muted-2">11-30 04:37:23</td>
+    <td>11-30 04:37:22</td>
+    <td><span class="badge badge-blue">是</span></td>
+    <td><span class="badge badge-green">已完成</span></td>
+    <td class="nowrap"><a class="link" href="#" data-toast="原型：从 BS-20261130-0079 发起恢复">恢复</a> <span class="muted-2">·</span> <a class="link" href="#" data-toast="原型：下载备份文件（DBA）">下载</a></td>
+  </tr>
+  <tr data-kind="data">
+    <td><div class="td-strong mono" style="font-size:11.5px">BS-20261129-0078</div><div class="td-sub">任务 #105</div></td>
+    <td><div class="td-strong mono" style="font-size:12px">demo_crm</div><div class="td-sub">MySQL 8.0 · 10.20.3.15:3306 · crm</div></td>
+    <td>全量</td>
+    <td class="muted-2">11-29 04:01:05</td>
+    <td class="muted-2">11-29 04:02:40</td>
+    <td>—</td>
+    <td><span class="muted-2">否</span></td>
+    <td><span class="badge badge-red">失败</span></td>
+    <td class="nowrap"><a class="link" href="#" data-toast="原型：从 BS-20261129-0078 发起恢复">恢复</a> <span class="muted-2">·</span> <a class="link" href="#" data-toast="原型：下载备份文件（DBA）">下载</a></td>
+  </tr>
+  <tr data-kind="data">
+    <td><div class="td-strong mono" style="font-size:11.5px">BS-20261129-0077</div><div class="td-sub">任务 #104</div></td>
+    <td><div class="td-strong mono" style="font-size:12px">demo_shop</div><div class="td-sub">MySQL 8.0 · 127.0.0.1:3306 · shop</div></td>
+    <td>全量</td>
+    <td class="muted-2">11-29 04:31:58</td>
+    <td class="muted-2">11-29 04:37:05</td>
+    <td>11-29 04:37:04</td>
+    <td><span class="badge badge-blue">是</span></td>
+    <td><span class="badge badge-green">已完成</span></td>
+    <td class="nowrap"><a class="link" href="#" data-toast="原型：从 BS-20261129-0077 发起恢复">恢复</a> <span class="muted-2">·</span> <a class="link" href="#" data-toast="原型：下载备份文件（DBA）">下载</a></td>
+  </tr>
+  <tr data-kind="cleanup">
+    <td><div class="td-strong mono" style="font-size:11.5px">CLN-20261202-0003</div><div class="td-sub">任务 #103</div></td>
+    <td><div class="td-strong mono" style="font-size:12px">全部数据库</div><div class="td-sub">按策略保留期清理 · 释放 420 GB</div></td>
+    <td>清理</td>
+    <td class="muted-2">12-02 04:00:00</td>
+    <td class="muted-2">12-02 04:02:11</td>
+    <td>—</td>
+    <td><span class="muted-2">否</span></td>
+    <td><span class="badge badge-green">已完成</span></td>
+    <td class="nowrap"><a class="link" href="#" data-toast="原型：查看清理明细">详情</a></td>
+  </tr>
+  <tr data-kind="data">
+    <td><div class="td-strong mono" style="font-size:11.5px">BS-20261128-0076</div><div class="td-sub">任务 #102</div></td>
+    <td><div class="td-strong mono" style="font-size:12px">demo_billing</div><div class="td-sub">MySQL 8.0 · 127.0.0.1:3306 · billing</div></td>
+    <td>全量</td>
+    <td class="muted-2">11-28 04:32:04</td>
+    <td class="muted-2">11-28 04:36:57</td>
+    <td>11-28 04:36:56</td>
+    <td><span class="muted-2">否</span></td>
+    <td><span class="badge badge-green">已完成</span></td>
+    <td class="nowrap"><a class="link" href="#" data-toast="原型：从 BS-20261128-0076 发起恢复">恢复</a> <span class="muted-2">·</span> <a class="link" href="#" data-toast="原型：下载备份文件（DBA）">下载</a></td>
+  </tr>
+  <tr data-kind="cleanup">
+    <td><div class="td-strong mono" style="font-size:11.5px">CLN-20261201-0002</div><div class="td-sub">任务 #101</div></td>
+    <td><div class="td-strong mono" style="font-size:12px">全部数据库</div><div class="td-sub">按策略保留期清理 · 释放 386 GB</div></td>
+    <td>清理</td>
+    <td class="muted-2">12-01 04:00:00</td>
+    <td class="muted-2">12-01 04:01:52</td>
+    <td>—</td>
+    <td><span class="muted-2">否</span></td>
+    <td><span class="badge badge-green">已完成</span></td>
+    <td class="nowrap"><a class="link" href="#" data-toast="原型：查看清理明细">详情</a></td>
+  </tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+      </div>
+    </div>
+  </div>
+  <div class="proto-badge">原型稿 · 非真实数据</div>
+  <div class="toast" id="toast"></div>
+  <script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,94 @@
+name: "✨ Feature Request / 功能建议 (v4 Only)"
+description: "Propose a new capability, adapter, or workflow enhancement for Portcullis v4 (v3 is no longer maintained) / 提交 Portcullis v4 新功能或优化建议（v3 已停止维护）"
+title: "[Feature]: "
+labels: ["v4", "enhancement", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        > **⚠️ Version Policy / 版本支持声明**
+        > **Portcullis v3 and earlier versions are End-of-Life and are no longer maintained.** Feature requests are accepted for **Portcullis v4 (`v4.x`) only**.
+        >
+        > **Portcullis v3 及更早版本已停止维护，不再受理 v3 功能需求。** 本仓库仅受理面向 **Portcullis v4（`v4.x`）** 的新功能与优化建议。
+
+        > For open-ended brainstorming or early discussions, consider starting in [GitHub Discussions — Ideas](https://github.com/acorndb/portcullis/discussions/new?category=ideas).
+        > 如属早期发散性构想，欢迎先在 [Discussions — Ideas](https://github.com/acorndb/portcullis/discussions/new?category=ideas) 交流讨论。
+
+  - type: dropdown
+    id: major_version
+    attributes:
+      label: "🏷️ Target Version / 目标版本（必须为 v4）"
+      description: "Only Portcullis v4 is actively developed. Requests targeting v3 will be automatically closed. / 仅 Portcullis v4 处于活跃开发，针对 v3 的建议将被自动关闭。"
+      options:
+        - "v4 (v4.x / Public Beta)"
+        - "v3 or earlier (EOL - Not Maintained / 已停止维护，不受理)"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: category
+    attributes:
+      label: "📂 Feature Category / 建议类别"
+      options:
+        - "Database Engine Adapter (新数据库引擎 / 方言适配)"
+        - "AI SQL Review Engine & Skills (AI 审核引擎、技能与知识库)"
+        - "Database AI Assistant (数据库 AI 助手)"
+        - "Change Governance, Approval & Execution (工单审批、执行与回滚)"
+        - "Governed Query Workspace & Masking (只读查询、脱敏与导出)"
+        - "SQL Performance Diagnostics (SQL 性能诊断)"
+        - "Auth, Security & Compliance (认证、权限与审计合规)"
+        - "Notifications & Ecosystem Integrations (通知渠道与外部集成)"
+        - "OpenAPI & Agent Skill (/api/v4/* 与 Agent 技能)"
+        - "UI / UX & Internationalization (前端交互与国际化)"
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: "🎯 Problem Statement & Use Case / 业务背景与痛点"
+      description: "What real problem or workflow friction are you trying to solve? Who is affected (DBA, developer, security/compliance)? / 该需求解决什么实际痛点？面向哪些角色（DBA、研发、安全合规）？"
+      placeholder: "Describe the problem and scenario clearly..."
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: "💡 Proposed Solution & Governance Boundary / 建议方案与安全边界"
+      description: "Describe the desired behavior, configuration (if necessary), and any permission/audit/privacy expectations. / 请描述期望的交互或接口行为，以及相关的权限、审计与隐私边界。"
+      placeholder: "Describe your proposed design or workflow..."
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: "🔄 Alternatives Considered / 替代方案或现有绕行方式"
+      description: "Have you considered any workarounds (e.g., custom Prompt Skills, Knowledge rules, or `/api/v4/*` automation)? / 是否评估过现有替代方案（例如自定义审核技能、内部经验库或 API 集成）？"
+    validations:
+      required: false
+
+  - type: dropdown
+    id: contribution
+    attributes:
+      label: "🛠️ Willing to Contribute? / 是否愿意参与贡献？"
+      description: "Note: External PRs require accepting the Contributor License Agreement (CLA.md). / 注：提交 PR 需同意仓库内的 CLA 协议。"
+      options:
+        - "Yes, I am willing to submit a PR after design alignment / 愿意在方案对齐后提交 PR"
+        - "No PR, but happy to help test and review / 暂不提交代码，但愿意协助测试与反馈"
+        - "Feature suggestion only / 仅提交功能建议"
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: "✅ Pre-Submission Checklist / 提交前确认"
+      options:
+        - label: "I confirm this feature request targets **Portcullis v4** (I understand Portcullis v3 and earlier are no longer maintained). / 我确认本功能建议面向 **Portcullis v4**（已知悉 v3 及更早版本已停止维护）。"
+          required: true
+        - label: "I have searched existing [Issues](https://github.com/acorndb/portcullis/issues) and [Discussions](https://github.com/acorndb/portcullis/discussions) to confirm this is not a duplicate request. / 我已检索过已有 Issues 与 Discussions，确认非重复建议。"
+          required: true
+        - label: "I have reviewed the [official documentation](https://docs.portcullis.example) to verify this capability does not already exist in Portcullis v4. / 我已查阅官方文档，确认 Portcullis v4 当前尚未提供该能力。"
+          required: true

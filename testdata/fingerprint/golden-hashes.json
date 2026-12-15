@@ -1,0 +1,224 @@
+{
+  "mysql_alter_add_index": {
+    "anonymized": "alter table table_1 add index index_1 ( column_1 )",
+    "canonical": "ae8bf8fdd71daba205f7eba5837472db26780426b9b03965cf4d1fe57e93c2f8",
+    "dialect": "2b3b1e626be073632030aab4e76d6597bfe9af4e3b60b89f237c802a78d64cdd",
+    "shape": "aaa66efe830edc4959042bcb652b88cc3267a322bcba727343220ec0077696de"
+  },
+  "mysql_ddl_comment_secret": {
+    "anonymized": "alter table table_1 add column column_1 varchar ( :int ) comment :string",
+    "canonical": "98bdf0e5a64407ccd04bb82b7e491b800bf0f25085e54bc04dd28a78648c50df",
+    "dialect": "338081523cc7022d63fe7d3576439054b65d4071f52f03c9ce51044fb09bd1e3",
+    "shape": "d632bf8ef292d19ffd832810961c0109664d1449c664f76ecf8e4a035bf63c45"
+  },
+  "mysql_insert_backtick": {
+    "anonymized": "insert into table_1 ( column_1 , column_2 ) values ( :int , :string ) [1]",
+    "canonical": "eecbe3bf8d467184e06284bde3c080e41f79013fee681a5cf3725cb69d8afc6e",
+    "dialect": "bd7043374346a54d73720f243127bd63ec11a95657de207725e87adc25ecd104",
+    "shape": "9629ec7824acf08cb6dd0e2528f3716ad3ad8017e92568e4d92745169af39adc"
+  },
+  "mysql_insert_bare": {
+    "anonymized": "insert into table_1 ( column_1 , column_2 ) values ( :int , :string ) [1]",
+    "canonical": "eecbe3bf8d467184e06284bde3c080e41f79013fee681a5cf3725cb69d8afc6e",
+    "dialect": "bd7043374346a54d73720f243127bd63ec11a95657de207725e87adc25ecd104",
+    "shape": "9629ec7824acf08cb6dd0e2528f3716ad3ad8017e92568e4d92745169af39adc"
+  },
+  "mysql_limit_comma": {
+    "anonymized": "select column_1 from table_1 order by column_2 limit :int , :int",
+    "canonical": "2a6e514043510a8100ad0762d6ef28d72ea2c1edf5387fb5887ff672e7acaf2c",
+    "dialect": "c2af5107e78ec9baebd8477f23b996a83fc06fcb4b777c1bdd82c7f33e8d5478",
+    "shape": "2d027c47aa33e9df994ac0218f53bd1aac840175befbfd31b30ba6b3343ebb38"
+  },
+  "mysql_multirow_values": {
+    "anonymized": "insert into table_1 ( column_1 , column_2 ) values ( :int , :string ) [3]",
+    "canonical": "eecbe3bf8d467184e06284bde3c080e41f79013fee681a5cf3725cb69d8afc6e",
+    "dialect": "bd7043374346a54d73720f243127bd63ec11a95657de207725e87adc25ecd104",
+    "shape": "39c6ad9b70cb39bc0be43e389cb3aa8ed9c2bbc48fa1e3977037a66788b59f10"
+  },
+  "mysql_on_duplicate": {
+    "anonymized": "insert into table_1 ( column_1 ) values ( :int ) [1] on duplicate key update column_1 = column_1 + :int",
+    "canonical": "a42471b54dcf7ce9f7478aa8fa479df27e69476b00415213f998493e6f13bbfb",
+    "dialect": "42fd000964ddf2cd47e7b0c06cbb50cdf6a364ad6c3ff671e8359fffeaf4bd49",
+    "shape": "c49d53a79dfd34d9614053ee5833591b2049b90f873c71c3a2dc02a8de58a40d"
+  },
+  "mysql_optimizer_hint": {
+    "anonymized": "select * from table_1",
+    "canonical": "fa4a4622180e5939635bea43f017ffe3dfc25bf80acd7ab0a30b66dda00326ef",
+    "dialect": "696c10bdf361ac46e25bdfec575c028af623505259634e7e2596c3df6feaeba4",
+    "shape": "416ef8a1e1a13ffa8481b304d213236293abcf45559c0ee9e0f456b9ed12bf30"
+  },
+  "mysql_select_quoted": {
+    "anonymized": "select column_1 from table_1 where column_2 = :string",
+    "canonical": "df39a0714bb875a7cb363365e1ab0a763a39f7b3634366f247bc0198b5b32022",
+    "dialect": "8e58be003376494abf1c541b91f9dadc477bd95813d8d5450f17fe2ec7969fa8",
+    "shape": "50f7d5139b05694b24c8bfe5e53b36b0ef14befba88822d2b021e2f179d92528"
+  },
+  "mysql_timestamp_prefix_string_stays_string": {
+    "anonymized": "select column_1 from table_1 where column_2 = :string",
+    "canonical": "df39a0714bb875a7cb363365e1ab0a763a39f7b3634366f247bc0198b5b32022",
+    "dialect": "8e58be003376494abf1c541b91f9dadc477bd95813d8d5450f17fe2ec7969fa8",
+    "shape": "50f7d5139b05694b24c8bfe5e53b36b0ef14befba88822d2b021e2f179d92528"
+  },
+  "mysql_trigger_fallback": {
+    "anonymized": "create ident_1 ident_2 ident_3 insert on ident_4 for ident_5 row set ident_6 . ident_7 = ident_6 . ident_8 * :int",
+    "canonical": "a3a3258405809729040677435b7a1d04bac62d81255fd0124854360a3603178b",
+    "dialect": "b7de1ccc8136138e04815775d94b78ca71d0b9e21df8c90a905a569cc251adad",
+    "shape": "9008336751ce4d7041bd3d2f0b3aab2dbab0e7e2f371f13e02f4c8fac3c9c8f8"
+  },
+  "mysql_update_inlist": {
+    "anonymized": "update table_1 set column_1 = :string where column_2 in ( :int[3] )",
+    "canonical": "25e65661065008849667b408b534d34a765294ff408ab8184b181ac140ba1ba5",
+    "dialect": "38c49f6cf12ead6bfbed3ac36af4d5f35a71efc3ecd19cae43d77ae8a00bd5e6",
+    "shape": "3061c763b3de75b0858a45f839a3f5f53f8caf93ca16e83e1956f02329169d75"
+  },
+  "mysql_update_simple": {
+    "anonymized": "update table_1 set column_1 = :string , column_2 = :timestamp where column_3 = :int",
+    "canonical": "810f129c200877911aad099c6151dc8d09a89929add34335afec41466c7c491b",
+    "dialect": "808cd3756ffcb063ba7ae5e47783c25b3b6e6ed81def3b7b8f76fdb33fec6a94",
+    "shape": "2b858311d9cd102cc2c1e4a642bec8f7433a1f0eb431815a920d868fa3dda590"
+  },
+  "mysql_version_comment": {
+    "anonymized": "select column_1 * from table_1",
+    "canonical": "198bb99cf9b2193ba836ba09ef2ccb54b8b1053afc2dfce5894e1fa6c0876896",
+    "dialect": "96079cede856a1082630b86480fd7d73f85de69ea3be238fc2e5e37967ea2f2a",
+    "shape": "1e9a0b5e34e39b4573c73d890fb88ff091e34496d2a1309b4609617639a6df2c"
+  },
+  "mysql_where_int": {
+    "anonymized": "select column_1 from table_1 where column_2 = :int",
+    "canonical": "63a525111cbd4fa77ddf9b6085287ac55a4947aab77e28fe83aca4f2857095af",
+    "dialect": "b1aadad5b69658b2223aa69a61894de4c661a62c51a31c8064dab07fe72dc6b4",
+    "shape": "b188d5155a6a7042e1368b5cd3ca087a1ecdd991851534f5938c425efd5e49dc"
+  },
+  "mysql_where_string": {
+    "anonymized": "select column_1 from table_1 where column_2 = :string",
+    "canonical": "df39a0714bb875a7cb363365e1ab0a763a39f7b3634366f247bc0198b5b32022",
+    "dialect": "8e58be003376494abf1c541b91f9dadc477bd95813d8d5450f17fe2ec7969fa8",
+    "shape": "50f7d5139b05694b24c8bfe5e53b36b0ef14befba88822d2b021e2f179d92528"
+  },
+  "oceanbase_insert": {
+    "anonymized": "insert into table_1 ( column_1 , column_2 ) values ( :int , :string ) [1]",
+    "canonical": "eecbe3bf8d467184e06284bde3c080e41f79013fee681a5cf3725cb69d8afc6e",
+    "dialect": "2ed0a675d2a22f395b6989aaa620bfc7f680cf332bba99d2f57ab6399286344b",
+    "shape": "9629ec7824acf08cb6dd0e2528f3716ad3ad8017e92568e4d92745169af39adc"
+  },
+  "pg_cast_operator": {
+    "anonymized": "select column_1 :: numeric ( :int , :int ) from table_1 where column_2 \u0026 :int = :int",
+    "canonical": "1118233f85f1da22c724c059e1ccfee7b18da72794364436874f448effa9f429",
+    "dialect": "84ec4a81567a7dc2654e7278c12009666e3bca9a95c6b55a153f59701c8f1fa3",
+    "shape": "01ac77679668b5bd1ce05c44ed6aae15853f9e1d6358cfaccd6a4c64781fd8d3"
+  },
+  "pg_checkpoint_fallback": {
+    "anonymized": "ident_1",
+    "canonical": "ab3e25fa32125f886b82a13ee10d38351090a0e2b585e4c341fc7c0336b07cc3",
+    "dialect": "3305a67e4b5eaa203611da58a425d50fc92eb784ae1a89187c068258a5a96c3c",
+    "shape": "c001f155ffb739c8ad703220b6a9389882bf68849a4cde9e9af096710fbab695"
+  },
+  "pg_create_index_concurrently": {
+    "anonymized": "create index concurrently index_1 on table_1 ( column_1 )",
+    "canonical": "675ec9287b3ee92bbcd51b1032689c8d4583ec47b6c6e7afbac28a0886bf6e4c",
+    "dialect": "f6049ac01f8b5cab33bbf75abcd289989b21a8e316188f54f74b870108e141ca",
+    "shape": "36ae7c3b03ab323a633617b191bcf99bc386a126e1764579db7a73bddf46c3af"
+  },
+  "pg_cte_join_alias": {
+    "anonymized": "with cte_1 as ( select column_1 from table_1 where column_2 \u003e :date ) select alias_1 . column_1 from cte_1 alias_1 join table_2 alias_2 on alias_2 . column_1 = alias_1 . column_1",
+    "canonical": "b96725b8c03a8466b09d3471d9a5ba7f2ca70a6cdf2babc1c5b29ad7d14d5e76",
+    "dialect": "7caa1c41cec9da88dd2e69d32197af55f683558199872afa4c90606a87fb8326",
+    "shape": "791d7d6a3c8e91cff1a09b0fc20438e655770b05e4e29adffbccc7adea65164e"
+  },
+  "pg_dollar_quote_semicolon": {
+    "anonymized": "select column_1 from table_1 where column_1 = :string",
+    "canonical": "5475252d914c7ccdaebdb49b482560d6298334aa507fb5916cdbead268bf9561",
+    "dialect": "e6f01ba042dfa71c85bfd412f8ecb7882fd5d4e95d7f69e32ce47c1303acbffd",
+    "shape": "e126f52d7fc8edcae97d25f956a88ffbebc41f8c9bb5ace056573fd02cae8607"
+  },
+  "pg_escape_string": {
+    "anonymized": "select * from table_1 where column_1 = :string",
+    "canonical": "8aa695b76a56cf2dc70e76ed548542279f8356383bfc20ef6263fe53c5b7fec7",
+    "dialect": "9de2de60d63edd1fe9a5dcee77c730f63bcb2cfb4a200d060ab97ca0cdaf2647",
+    "shape": "27f9e4319902d80e603707bc0765a8c4ae309928e8e30f4c14cc162ab5272886"
+  },
+  "pg_in_list": {
+    "anonymized": "select column_1 from table_1 where column_2 in ( :int[5] )",
+    "canonical": "20a1ed662ccb5d1cc70fba3111676bfcf7023cc3b175d507875e798077235bc5",
+    "dialect": "d29c0251e761d9fe29db63a9694d5ac7aab868530fd06d638b4375ea5d4bc39d",
+    "shape": "b81417ce01579eb9b31da10f1683075c6e2050098294c73929f064f26c1872a2"
+  },
+  "pg_insert_plain": {
+    "anonymized": "insert into table_1 ( column_1 , column_2 ) values ( :int , :string ) [1]",
+    "canonical": "eecbe3bf8d467184e06284bde3c080e41f79013fee681a5cf3725cb69d8afc6e",
+    "dialect": "e23525098160a2e7c2d6843f2430b6a0f23e37cb7eed73874dc05ae94cfda51e",
+    "shape": "9629ec7824acf08cb6dd0e2528f3716ad3ad8017e92568e4d92745169af39adc"
+  },
+  "pg_insert_returning": {
+    "anonymized": "insert into table_1 ( column_1 , column_2 ) values ( :int , :string ) [1] returning column_1",
+    "canonical": "02bfe54fca6a9b0dbcf01a5cef2c37ab7768ce5c35dde09c878bbe6a9794ac08",
+    "dialect": "b66551ee591f72356c5d219da6d56b0ce05501b6a0bbd4aaad0fd2ea11c39660",
+    "shape": "a41429c8f6cddf64ee4c90176f81a5b6ffa3eaae4057d310dc77fdafa62a1764"
+  },
+  "pg_json_ops": {
+    "anonymized": "select column_1 -\u003e\u003e :string as alias_1 , column_1 -\u003e :string from table_1 where column_1 @\u003e :string",
+    "canonical": "9778e5deea536e35a16e8f9f6013a451a620bbe52d50846170c621edeaf6ff19",
+    "dialect": "12016e7bbbc22cf16e660bcf8a94d7992f75056a1d33c18c96d7488890252634",
+    "shape": "e5567fd7ef46b64b83421c14568d6792b1819c28ad694e95d2acc8258025b3a7"
+  },
+  "pg_json_path_op_hash": {
+    "anonymized": "select column_1 #\u003e :string as alias_1 , column_1 #- :string from table_1 where column_1 #\u003e\u003e :string is not :null",
+    "canonical": "e3ca078bd64dba3950b8a8cbd908c0e0e8fc9528567391324d29d38c06dda05b",
+    "dialect": "bd6304fc867bc18b6da3c71bde81d8e3bc390cdedfe35ce06ee81410c9fafe1b",
+    "shape": "ae75aadce1f898faf8b07f7fd1cae3a9ee3baee7a011116af2bf25e7a49e36a2"
+  },
+  "pg_limit_offset": {
+    "anonymized": "select column_1 from table_1 order by column_2 limit :int offset :int",
+    "canonical": "2a6e514043510a8100ad0762d6ef28d72ea2c1edf5387fb5887ff672e7acaf2c",
+    "dialect": "7828d00f8193c07510ec742d271106271902123450dd9ac319c98e8c25664e2f",
+    "shape": "2d027c47aa33e9df994ac0218f53bd1aac840175befbfd31b30ba6b3343ebb38"
+  },
+  "pg_nested_comment": {
+    "anonymized": "select column_1 from table_1",
+    "canonical": "315884010575b6d523a647c33c97cd379af9ed571817974c0ee110614c8254f6",
+    "dialect": "1d4a7570025abc868239af2f63b85b217770d9ff5c1a31c73a309ae73f72a676",
+    "shape": "9047609ebf1beac4624f5e1182f591ae3ccfcf1e7234b51f1b9120790fbc8fd1"
+  },
+  "pg_on_conflict": {
+    "anonymized": "insert into table_1 ( column_1 ) values ( :int ) [1] on conflict ( column_1 ) do update set column_2 = :int",
+    "canonical": "600451b248e60182867a631b5bf1424b352200eeb3b9141b3efb356a6b532f5e",
+    "dialect": "5434615559942ff5eb450795391b6dabe263e321f4ca015ba1585b77b01fb12d",
+    "shape": "1f94536edfd6e2087791e1ec5094e36aefe34d3f08cdc38f22d19f65f7253d4c"
+  },
+  "pg_quoted_ident_embedded_quote": {
+    "anonymized": "select column_1 from table_1",
+    "canonical": "315884010575b6d523a647c33c97cd379af9ed571817974c0ee110614c8254f6",
+    "dialect": "1d4a7570025abc868239af2f63b85b217770d9ff5c1a31c73a309ae73f72a676",
+    "shape": "9047609ebf1beac4624f5e1182f591ae3ccfcf1e7234b51f1b9120790fbc8fd1"
+  },
+  "pg_select_quoted": {
+    "anonymized": "select column_1 from table_1 where column_2 = :string",
+    "canonical": "df39a0714bb875a7cb363365e1ab0a763a39f7b3634366f247bc0198b5b32022",
+    "dialect": "4cff70a3939fce31121c4408d3e4425ffd3c3ebf76205fb3810d8cc4b9b5484b",
+    "shape": "50f7d5139b05694b24c8bfe5e53b36b0ef14befba88822d2b021e2f179d92528"
+  },
+  "pg_typed_literals": {
+    "anonymized": "select :int from table_1 where column_1 = :date and column_2 = :timestamp and column_3 = :uuid and column_4 = :binary",
+    "canonical": "4210988c85b159dcb6308452063e99223fd4d855842296d6ac6ca8b3eabad24b",
+    "dialect": "0d7cd4857a3215d38ba90f8ef05495ffd95d86ba656ede72da04d5c459785aa2",
+    "shape": "318238880b9435e40cf3b9f7ac7c7ea6fc0548c23d37a14c16b4870a66bc8114"
+  },
+  "polardb_mysql_insert": {
+    "anonymized": "insert into table_1 ( column_1 , column_2 ) values ( :int , :string ) [1]",
+    "canonical": "eecbe3bf8d467184e06284bde3c080e41f79013fee681a5cf3725cb69d8afc6e",
+    "dialect": "268c5470338751b7845507137967bf17f3e8159881d53146929cce4b2503ce6b",
+    "shape": "9629ec7824acf08cb6dd0e2528f3716ad3ad8017e92568e4d92745169af39adc"
+  },
+  "polardb_pg_insert": {
+    "anonymized": "insert into table_1 ( column_1 , column_2 ) values ( :int , :string ) [1] returning column_1",
+    "canonical": "02bfe54fca6a9b0dbcf01a5cef2c37ab7768ce5c35dde09c878bbe6a9794ac08",
+    "dialect": "43d4875ddff79666f14feade188eba488cff43ce033db303ec8e61e7b028264a",
+    "shape": "a41429c8f6cddf64ee4c90176f81a5b6ffa3eaae4057d310dc77fdafa62a1764"
+  },
+  "tidb_insert": {
+    "anonymized": "insert into table_1 ( column_1 , column_2 ) values ( :int , :string ) [1]",
+    "canonical": "eecbe3bf8d467184e06284bde3c080e41f79013fee681a5cf3725cb69d8afc6e",
+    "dialect": "e2d2a7d899790b095b196e74b7fc75cebe0a7e352b66bf0293dde3c1d97e2398",
+    "shape": "9629ec7824acf08cb6dd0e2528f3716ad3ad8017e92568e4d92745169af39adc"
+  }
+}

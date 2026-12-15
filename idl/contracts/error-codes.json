@@ -1,0 +1,550 @@
+{
+  "business_errors": [
+    {
+      "err_code": 1001,
+      "name": "VALIDATION_FAILED",
+      "retryability": "never",
+      "domain": "common",
+      "message": "Invalid request parameters"
+    },
+    {
+      "err_code": 1002,
+      "name": "RESOURCE_NOT_FOUND",
+      "retryability": "never",
+      "domain": "common",
+      "message": "Resource not found"
+    },
+    {
+      "err_code": 1003,
+      "name": "VERSION_CONFLICT",
+      "retryability": "never",
+      "domain": "common",
+      "message": "Resource version conflict; please refresh and retry"
+    },
+    {
+      "err_code": 1004,
+      "name": "CONCURRENT_MODIFICATION",
+      "retryability": "never",
+      "domain": "common",
+      "message": "Concurrent modification conflict; please retry"
+    },
+    {
+      "err_code": 1005,
+      "name": "RESOURCE_ALREADY_EXISTS",
+      "retryability": "never",
+      "domain": "common",
+      "message": "Resource already exists"
+    },
+    {
+      "err_code": 1006,
+      "name": "RESOURCE_REFERENCED",
+      "retryability": "never",
+      "domain": "common",
+      "message": "Resource is referenced and cannot be deleted"
+    },
+    {
+      "err_code": 1007,
+      "name": "IDEMPOTENCY_KEY_REUSED",
+      "retryability": "never",
+      "domain": "common",
+      "message": "Idempotency key was reused with a different request payload"
+    },
+    {
+      "err_code": 1008,
+      "name": "IDEMPOTENCY_IN_PROGRESS",
+      "retryability": "safe",
+      "domain": "common",
+      "message": "An identical idempotent request is still in progress"
+    },
+    {
+      "err_code": 1009,
+      "name": "CURSOR_EXPIRED",
+      "retryability": "never",
+      "domain": "common",
+      "message": "Pagination cursor has expired; start again from the first page"
+    },
+    {
+      "err_code": 1010,
+      "name": "INVALID_STATE_TRANSITION",
+      "retryability": "never",
+      "domain": "common",
+      "message": "Operation is not allowed in the current state"
+    },
+    {
+      "err_code": 1011,
+      "name": "PRECONDITION_REQUIRED",
+      "retryability": "never",
+      "domain": "common",
+      "message": "Impact confirmation token is invalid or expired; please re-evaluate"
+    },
+    {
+      "err_code": 1012,
+      "name": "SYSTEM_CAPACITY_EXHAUSTED",
+      "retryability": "safe",
+      "domain": "common",
+      "message": "System capacity exhausted; please try again later"
+    },
+    {
+      "err_code": 1101,
+      "name": "INVALID_CREDENTIALS",
+      "retryability": "never",
+      "domain": "identity",
+      "message": "Invalid username or password"
+    },
+    {
+      "err_code": 1102,
+      "name": "ADMIN_PASSWORD_LOCKED",
+      "retryability": "never",
+      "domain": "identity",
+      "message": "Superuser admin is locked; run ./portcullis --reset-admin-password on the server"
+    },
+    {
+      "err_code": 1103,
+      "name": "ADMIN_IMMUTABLE",
+      "retryability": "never",
+      "domain": "identity",
+      "message": "Built-in admin cannot be deleted, renamed, or demoted"
+    },
+    {
+      "err_code": 1104,
+      "name": "USER_HAS_ACTIVE_ORDERS",
+      "retryability": "never",
+      "domain": "identity",
+      "message": "Cannot delete user with non-terminal submitted change orders"
+    },
+    {
+      "err_code": 1105,
+      "name": "USER_REFERENCED_BY_TEMPLATE",
+      "retryability": "never",
+      "domain": "identity",
+      "message": "User is referenced by notification templates and cannot be deleted"
+    },
+    {
+      "err_code": 1106,
+      "name": "FLOW_REFERENCED",
+      "retryability": "never",
+      "domain": "management",
+      "message": "Flow is referenced and cannot be deleted"
+    },
+    {
+      "err_code": 1107,
+      "name": "DATABASE_REFERENCED",
+      "retryability": "never",
+      "domain": "management",
+      "message": "Database is referenced and cannot be deleted"
+    },
+    {
+      "err_code": 1108,
+      "name": "FLOW_ACTOR_NODE_EMPTY",
+      "retryability": "never",
+      "domain": "workflow",
+      "message": "Flow actor node cannot be empty"
+    },
+    {
+      "err_code": 1109,
+      "name": "PASSWORD_MANAGED_BY_IDENTITY_SOURCE",
+      "retryability": "never",
+      "domain": "identity",
+      "message": "Account is bound to an LDAP/OIDC identity provider; password is managed externally"
+    },
+    {
+      "err_code": 2001,
+      "name": "REVIEW_OUTDATED",
+      "retryability": "never",
+      "domain": "review",
+      "message": "Review result is outdated; run the precheck again"
+    },
+    {
+      "err_code": 2002,
+      "name": "SQL_BATCH_TOO_LARGE",
+      "retryability": "never",
+      "domain": "review",
+      "message": "SQL batch exceeds the maximum allowed size"
+    },
+    {
+      "err_code": 2003,
+      "name": "SQL_PARSE_FAILED",
+      "retryability": "never",
+      "domain": "review",
+      "message": "SQL parsing failed"
+    },
+    {
+      "err_code": 2004,
+      "name": "SQL_FINGERPRINT_FAILED",
+      "retryability": "never",
+      "domain": "review",
+      "message": "SQL fingerprinting failed"
+    },
+    {
+      "err_code": 2005,
+      "name": "SQL_ANONYMIZATION_FAILED",
+      "retryability": "never",
+      "domain": "review",
+      "message": "SQL anonymization failed"
+    },
+    {
+      "err_code": 2006,
+      "name": "TOO_MANY_FINGERPRINTS",
+      "retryability": "never",
+      "domain": "review",
+      "message": "Too many distinct SQL fingerprints in one submission"
+    },
+    {
+      "err_code": 2007,
+      "name": "REVIEW_COVERAGE_INCOMPLETE",
+      "retryability": "never",
+      "domain": "review",
+      "message": "Review coverage is incomplete"
+    },
+    {
+      "err_code": 2008,
+      "name": "REVIEW_BLOCKED_BY_RISK",
+      "retryability": "never",
+      "domain": "review",
+      "message": "Submission is blocked by a high-risk finding"
+    },
+    {
+      "err_code": 2009,
+      "name": "REVIEW_SCHEMA_INVALID",
+      "retryability": "never",
+      "domain": "review",
+      "message": "Review result does not match the expected schema"
+    },
+    {
+      "err_code": 2010,
+      "name": "AI_DAILY_BUDGET_EXHAUSTED",
+      "retryability": "never",
+      "domain": "review",
+      "message": "Daily AI budget exhausted; please try again later or contact an administrator"
+    },
+    {
+      "err_code": 2011,
+      "name": "AI_PROVIDER_FAILED",
+      "retryability": "safe",
+      "domain": "review",
+      "message": "No usable AI provider is configured or the AI provider request failed"
+    },
+    {
+      "err_code": 2012,
+      "name": "REVIEW_TOOL_FAILED",
+      "retryability": "contextual",
+      "domain": "review",
+      "message": "Review tool execution failed"
+    },
+    {
+      "err_code": 2013,
+      "name": "SUBMISSION_GATE_FAILED",
+      "retryability": "never",
+      "domain": "submission",
+      "message": "Submission gate rejected the request"
+    },
+    {
+      "err_code": 2014,
+      "name": "FLOW_GRANT_REVOKED",
+      "retryability": "never",
+      "domain": "submission",
+      "message": "flow not granted to the current user"
+    },
+    {
+      "err_code": 3001,
+      "name": "NOT_FROZEN_ACTOR",
+      "retryability": "never",
+      "domain": "change_order",
+      "message": "Actor is not the frozen submitter or executor of this order"
+    },
+    {
+      "err_code": 3002,
+      "name": "APPROVAL_ALREADY_DECIDED",
+      "retryability": "never",
+      "domain": "change_order",
+      "message": "Approval stage has already been decided"
+    },
+    {
+      "err_code": 3003,
+      "name": "EXECUTION_ALREADY_STARTED",
+      "retryability": "never",
+      "domain": "execution",
+      "message": "Execution has already started"
+    },
+    {
+      "err_code": 3004,
+      "name": "EXECUTION_RETRY_FORBIDDEN",
+      "retryability": "never",
+      "domain": "execution",
+      "message": "Retry is not allowed for this attempt"
+    },
+    {
+      "err_code": 3005,
+      "name": "EXECUTION_RESULT_UNKNOWN",
+      "retryability": "never",
+      "domain": "execution",
+      "message": "Execution result is unknown; verify manually"
+    },
+    {
+      "err_code": 3006,
+      "name": "EXECUTION_PREFLIGHT_FAILED",
+      "retryability": "never",
+      "domain": "execution",
+      "message": "Execution preflight failed"
+    },
+    {
+      "err_code": 3007,
+      "name": "SCHEDULE_OUT_OF_RANGE",
+      "retryability": "never",
+      "domain": "execution",
+      "message": "Scheduled time is out of the allowed range"
+    },
+    {
+      "err_code": 3008,
+      "name": "OUTSIDE_EXECUTION_WINDOW",
+      "retryability": "never",
+      "domain": "execution",
+      "message": "Current time is outside the execution window"
+    },
+    {
+      "err_code": 3009,
+      "name": "MISSED_SCHEDULE",
+      "retryability": "never",
+      "domain": "execution",
+      "message": "Scheduled execution window was missed"
+    },
+    {
+      "err_code": 3010,
+      "name": "DATABASE_UNAVAILABLE",
+      "retryability": "contextual",
+      "domain": "database",
+      "message": "Database is unavailable"
+    },
+    {
+      "err_code": 3011,
+      "name": "GH_OST_UNSUPPORTED",
+      "retryability": "never",
+      "domain": "execution",
+      "message": "gh-ost is not supported for this statement or database"
+    },
+    {
+      "err_code": 3012,
+      "name": "MANUAL_VERIFICATION_EVIDENCE_REQUIRED",
+      "retryability": "never",
+      "domain": "execution",
+      "message": "Manual verification evidence is required"
+    },
+    {
+      "err_code": 4001,
+      "name": "QUERY_GRANT_REQUIRED",
+      "retryability": "never",
+      "domain": "query",
+      "message": "Query requires an approved grant"
+    },
+    {
+      "err_code": 4002,
+      "name": "QUERY_DATABASE_NOT_GRANTED",
+      "retryability": "never",
+      "domain": "query",
+      "message": "Database is not granted for this query"
+    },
+    {
+      "err_code": 4003,
+      "name": "QUERY_EXPORT_NOT_GRANTED",
+      "retryability": "never",
+      "domain": "query",
+      "message": "Export is not granted for this query"
+    },
+    {
+      "err_code": 4004,
+      "name": "QUERY_GRANT_REVOKED",
+      "retryability": "never",
+      "domain": "query",
+      "message": "Query grant has been revoked"
+    },
+    {
+      "err_code": 4005,
+      "name": "QUERY_GRANT_EXPIRED",
+      "retryability": "never",
+      "domain": "query",
+      "message": "Query grant has expired"
+    },
+    {
+      "err_code": 4006,
+      "name": "QUERY_SESSION_CLOSED",
+      "retryability": "never",
+      "domain": "query",
+      "message": "Query session is closed"
+    },
+    {
+      "err_code": 4007,
+      "name": "QUERY_ONLY_SINGLE_SELECT",
+      "retryability": "never",
+      "domain": "query",
+      "message": "Only single SELECT statements are allowed"
+    },
+    {
+      "err_code": 4008,
+      "name": "QUERY_TIMEOUT_OUT_OF_RANGE",
+      "retryability": "never",
+      "domain": "query",
+      "message": "Query timeout is out of the allowed range"
+    },
+    {
+      "err_code": 4009,
+      "name": "QUERY_TIMEOUT",
+      "retryability": "never",
+      "domain": "query",
+      "message": "Query timed out"
+    },
+    {
+      "err_code": 4010,
+      "name": "QUERY_CURSOR_INVALID",
+      "retryability": "never",
+      "domain": "query",
+      "message": "Query cursor is invalid"
+    },
+    {
+      "err_code": 4011,
+      "name": "QUERY_STATEMENT_REJECTED",
+      "retryability": "never",
+      "domain": "query",
+      "message": "Statement rejected by the query safety checks"
+    },
+    {
+      "err_code": 5001,
+      "name": "MIGRATION_ACTIVE_WORK_EXISTS",
+      "retryability": "never",
+      "domain": "migration",
+      "message": "Active migration work already exists"
+    },
+    {
+      "err_code": 5002,
+      "name": "MIGRATION_DRY_RUN_REQUIRED",
+      "retryability": "never",
+      "domain": "migration",
+      "message": "Dry run required before approval"
+    },
+    {
+      "err_code": 5003,
+      "name": "MIGRATION_MAPPING_UNCONFIRMED",
+      "retryability": "never",
+      "domain": "migration",
+      "message": "Every candidate must be confirmed first"
+    },
+    {
+      "err_code": 5004,
+      "name": "MIGRATION_SOURCE_UNSUPPORTED",
+      "retryability": "never",
+      "domain": "migration",
+      "message": "Migration source is not supported"
+    },
+    {
+      "err_code": 5005,
+      "name": "MIGRATION_INVARIANT_FAILED",
+      "retryability": "never",
+      "domain": "migration",
+      "message": "Migration invariant check failed"
+    },
+    {
+      "err_code": 6001,
+      "name": "ASSISTANT_OUT_OF_SCOPE",
+      "retryability": "never",
+      "domain": "assistant",
+      "message": "Request is outside the assistant's allowed scope"
+    },
+    {
+      "err_code": 6002,
+      "name": "ASSISTANT_DATABASE_FORBIDDEN",
+      "retryability": "never",
+      "domain": "assistant",
+      "message": "Current user is not authorized to access the target database or read required metadata"
+    },
+    {
+      "err_code": 6003,
+      "name": "ASSISTANT_ANONYMIZATION_FAILED",
+      "retryability": "never",
+      "domain": "assistant",
+      "message": "Unable to reliably anonymize SQL and context; refused to send raw text to the model"
+    },
+    {
+      "err_code": 6004,
+      "name": "ASSISTANT_SQL_RESTORATION_INVALID",
+      "retryability": "never",
+      "domain": "assistant",
+      "message": "Model-generated SQL draft failed dialect parsing, object boundary, or parameter binding validation"
+    },
+    {
+      "err_code": 6005,
+      "name": "ASSISTANT_DRAFT_REVISION_STALE",
+      "retryability": "never",
+      "domain": "assistant",
+      "message": "SQL draft revision, target, or precheck state has changed; please re-validate before submitting"
+    },
+    {
+      "err_code": 6006,
+      "name": "ASSISTANT_CONTEXT_BUDGET_EXCEEDED",
+      "retryability": "never",
+      "domain": "assistant",
+      "message": "Assistant context budget exceeded"
+    },
+    {
+      "err_code": 6007,
+      "name": "ASSISTANT_STREAM_IN_PROGRESS",
+      "retryability": "safe",
+      "domain": "assistant",
+      "message": "An assistant reply is already streaming; please wait for completion or cancel it before sending another message"
+    },
+    {
+      "err_code": 7001,
+      "name": "DIAGNOSTICS_DATABASE_FORBIDDEN",
+      "retryability": "never",
+      "domain": "diagnostics",
+      "message": "Current user is not authorized to access diagnostics for this database"
+    },
+    {
+      "err_code": 7002,
+      "name": "DIAGNOSTICS_NOT_ENABLED",
+      "retryability": "never",
+      "domain": "diagnostics",
+      "message": "SQL performance diagnostics is not enabled for this database; enable it in database settings first"
+    },
+    {
+      "err_code": 7003,
+      "name": "DIAGNOSTICS_ENGINE_UNSUPPORTED",
+      "retryability": "never",
+      "domain": "diagnostics",
+      "message": "Target database engine or version does not support native statement digest statistics collection"
+    },
+    {
+      "err_code": 7004,
+      "name": "DIAGNOSTICS_STATS_EXTENSION_DISABLED",
+      "retryability": "never",
+      "domain": "diagnostics",
+      "message": "Native statement statistics (performance_schema or pg_stat_statements) are not enabled on the target database"
+    },
+    {
+      "err_code": 7005,
+      "name": "DIAGNOSTICS_INSUFFICIENT_DB_PRIVILEGES",
+      "retryability": "never",
+      "domain": "diagnostics",
+      "message": "Read-only database credentials lack privileges to query system statement statistics views"
+    },
+    {
+      "err_code": 7006,
+      "name": "DIAGNOSTICS_SNAPSHOT_RATE_LIMITED",
+      "retryability": "safe",
+      "domain": "diagnostics",
+      "message": "Manual snapshot triggered too frequently; at most one snapshot per 30 seconds is allowed per database"
+    },
+    {
+      "err_code": 7007,
+      "name": "DIAGNOSTICS_CIRCUIT_BREAKER_OPEN",
+      "retryability": "safe",
+      "domain": "diagnostics",
+      "message": "Automatic diagnostics collection is paused due to consecutive timeouts or failures; restore configuration and resume"
+    },
+    {
+      "err_code": 7008,
+      "name": "DIAGNOSTICS_AI_TEMPLATE_UNAVAILABLE",
+      "retryability": "never",
+      "domain": "diagnostics",
+      "message": "Target database did not return a normalized SQL template for this fingerprint (evicted or restricted by privileges)"
+    }
+  ]
+}

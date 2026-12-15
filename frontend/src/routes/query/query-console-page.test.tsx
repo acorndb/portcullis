@@ -1,0 +1,202 @@
+import { render, screen } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import userEvent from "@testing-library/user-event";
+import { MemoryRouter, Route, Routes } from "react-router";
+import { describe, expect, it, vi } from "vitest";
+import i18next from "@/shared/i18n";
+import QueryConsolePage from "./query-console-page";
+
+const toastError = vi.fn();
+
+vi.mock("@/shared/components/shadcn-dashboard/sonner/sonner-08", () => ({
+  appToast: {
+    info: vi.fn(),
+    error: (...args: unknown[]) => {
+      toastError(...args);
+    },
+    success: vi.fn(),
+  },
+}));
+
+// jsdom cannot host the lazy Monaco chunk; the established stub swaps in a
+// controlled textarea (query-pages test precedent).
+vi.mock("@/features/review/sql-editor-panel", () => ({
+  SqlEditorPanel: ({
+    value,
+    onChange,
+    "data-testid": testId,
+  }: {
+    value: string;
+    onChange: (sql: string) => void;
+    "data-testid"?: string;
+  }) => (
+    <textarea
+      value={value}
+      onChange={(event) => {
+        onChange(event.target.value);
+      }}
+      data-testid={testId ?? "sql-editor-stub"}
+    />
+  ),
+}));
+
+const columns = [
+  {
+    schema_name: "demo_shop",
+    table_name: "products",
+    column_name: "sku",
+    ordinal: 1,
+    data_type: "varchar(64)",
+    nullable: false,
+    masked: false,
+    column_key: "PRI",
+    column_default: "",
+    extra: "",
+    comment: "商品名称",
+  },
+  {
+    schema_name: "demo_shop",
+    table_name: "products",
+    column_name: "price",
+    ordinal: 2,
+    data_type: "decimal(10,2)",
+    nullable: false,
+    masked: false,
+    column_key: "",
+    column_default: "",
+    extra: "",
+    comment: "",
+  },
+  {
+    schema_name: "demo_shop",
+    table_name: "products",
+    column_name: "created_at",
+    ordinal: 3,
+    data_type: "datetime",
+    nullable: false,
+    masked: false,
+    column_key: "",
+    column_default: "",
+    extra: "",
+    comment: "",
+  },
+];
+
+vi.mock("@/features/query/use-query-console", () => ({
+  useQueryConsoleDatabases: () => ({
+    data: [
+      {
+        id: "db-1",
+        name: "demo_shop",
+        engine: "mysql",
+        compatibility_mode: "mysql",
+        database_name: "demo_shop",
+      },
+    ],
+    isPending: false,
+    error: null,
+  }),
+  useDatabaseSchemas: () => ({ data: [{ name: "demo_shop" }] }),
+  useDatabaseTables: () => ({
+    data: [
+      { schema_name: "demo_shop", table_name: "products", relation_kind: "table" },
+      { schema_name: "demo_shop", table_name: "orders", relation_kind: "table" },
+    ],
+    error: null,
+  }),
+  useQueryTableDetail: () => ({
+    data: {
+      schema_name: "demo_shop",
+      table_name: "products",
+      columns,
+      indexes: [
+        { name: "PRIMARY", unique: true, primary: true, columns: ["sku"], included_columns: [], expression_count: 0, prefix_lengths: [] },
+      ],
+    },
+    error: null,
+  }),
+  useQueryExecutionHistory: () => ({ data: [], error: null }),
+  useExecuteQuery: () => ({ mutate: vi.fn(), isPending: false }),
+  useFetchQueryPage: () => ({ mutate: vi.fn(), isPending: false, error: null }),
+  parseResultRows: () => [],
+}));
+
+function renderConsole(): void {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={["/query"]}>
+        <Routes>
+          <Route path="/query" element={<QueryConsolePage />} />
+        </Routes>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
+async function clickFormat(): Promise<void> {
+  await userEvent.click(screen.getByRole("button", { name: i18next.t("dbFirst.query.format") }));
+}
+
+describe("database-first SQL console editor", () => {
+  it("formats the draft with the SQL formatter", async () => {
+    renderConsole();
+    const editor = await screen.findByTestId("query-sql-editor");
+    await userEvent.clear(editor);
+    await userEvent.type(editor, "select * from customers");
+
+    await clickFormat();
+
+    expect(editor).toHaveValue("SELECT\n  *\nFROM\n  customers");
+  });
+
+  it("keeps an unparseable draft untouched and reports the failure", async () => {
+    renderConsole();
+    const editor = await screen.findByTestId("query-sql-editor");
+    await userEvent.clear(editor);
+    await userEvent.type(editor, "select * from t where a = 'unterminated");
+
+    await clickFormat();
+
+    expect(editor).toHaveValue("select * from t where a = 'unterminated");
+    expect(toastError).toHaveBeenCalledWith(i18next.t("dbFirst.query.formatFailed"));
+  });
+
+  it("loads a preview query into the editor when a table is picked", async () => {
+    renderConsole();
+    const editor = await screen.findByTestId("query-sql-editor");
+
+    await userEvent.click(screen.getByRole("button", { name: /products/ }));
+
+    expect(editor).toHaveValue("select * from products limit 100;");
+  });
+
+  it("expands a table into its columns with type marks, PK tag and comments", async () => {
+    renderConsole();
+    await screen.findByTestId("query-sql-editor");
+
+    await userEvent.click(screen.getByRole("button", { name: /products/ }));
+
+    expect(screen.getByText("列 (3)")).toBeInTheDocument();
+    expect(screen.getAllByText("sku").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("主键").length).toBeGreaterThan(0);
+    expect(screen.getByText("— 商品名称")).toBeInTheDocument();
+    expect(screen.getByText("索引 (1)")).toBeInTheDocument();
+    expect(screen.getByText("PRIMARY")).toBeInTheDocument();
+    expect(screen.getAllByText("123").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("ABC").length).toBeGreaterThan(0);
+  });
+
+  it("filters the table list by name", async () => {
+    renderConsole();
+    await screen.findByTestId("query-sql-editor");
+
+    await userEvent.type(
+      screen.getByPlaceholderText(i18next.t("dbFirst.query.searchTables")),
+      "prod",
+    );
+
+    expect(screen.getByRole("button", { name: /products/ })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /orders/ })).not.toBeInTheDocument();
+  });
+});

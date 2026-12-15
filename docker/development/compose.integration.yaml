@@ -1,0 +1,39 @@
+name: portcullis-v4-integration
+
+services:
+  postgres-target:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: portcullis
+      POSTGRES_USER: portcullis
+      POSTGRES_PASSWORD: ${PORTCULLIS_TEST_TARGET_PG_PASSWORD:?set PORTCULLIS_TEST_TARGET_PG_PASSWORD}
+    ports:
+      - "127.0.0.1:${PORTCULLIS_ITEST_PG_TARGET_PORT:-54338}:5432"
+    tmpfs:
+      - /var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U portcullis -d portcullis"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+      start_period: 5s
+    security_opt:
+      - no-new-privileges:true
+
+  mysql-target:
+    image: mysql:8.0
+    environment:
+      MYSQL_ROOT_PASSWORD: ${PORTCULLIS_TEST_TARGET_MYSQL_PASSWORD:?set PORTCULLIS_TEST_TARGET_MYSQL_PASSWORD}
+      MYSQL_DATABASE: portcullis
+    ports:
+      - "127.0.0.1:${PORTCULLIS_ITEST_MYSQL_TARGET_PORT:-33309}:3306"
+    tmpfs:
+      - /var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "MYSQL_PWD=$$MYSQL_ROOT_PASSWORD mysqladmin ping -h 127.0.0.1 -uroot --silent"]
+      interval: 2s
+      timeout: 3s
+      retries: 40
+      start_period: 10s
+    security_opt:
+      - no-new-privileges:true

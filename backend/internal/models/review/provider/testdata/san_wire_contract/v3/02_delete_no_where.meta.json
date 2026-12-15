@@ -1,0 +1,9 @@
+{
+  "contract_version": "san-wire-v3",
+  "contract_digest": "4d3a145559217363ba66831d5750dc3bb06354c6e98005e0d6b75550b2e3d1a8",
+  "case_name": "02_delete_no_where",
+  "description": "Single unbounded DELETE statement without WHERE clause",
+  "default_database": "shop",
+  "engine_profile": "mysql/mysql",
+  "generate_command": "cd backend \u0026\u0026 go test -tags nomsgpack ./internal/models/review/provider -run TestSANWireGolden -update"
+}

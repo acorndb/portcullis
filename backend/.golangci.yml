@@ -1,0 +1,124 @@
+version: "2"
+
+run:
+  timeout: 3m
+  tests: false
+  build-tags:
+    - nomsgpack
+
+linters:
+  default: none
+  enable:
+    - unused
+    - dupl
+    - forbidigo
+    - funlen
+    - gocognit
+    - depguard
+  settings:
+    dupl:
+      threshold: 150
+    forbidigo:
+      forbid:
+        - pattern: '^fmt\.Print(f|ln)?$'
+          msg: "Use structured logger instead of fmt.Print* in internal packages."
+    funlen:
+      lines: 120
+      statements: 80
+      ignore-comments: true
+    gocognit:
+      min-complexity: 30
+    # Layer boundaries. CI runs with --new-from-rev (ratchet): existing
+    # violations do not block, new ones do. Drop the ratchet per rule once
+    # its debt is burned down.
+    depguard:
+      rules:
+        internal-no-upward:
+          files:
+            - 'internal/**'
+            - '**/internal/**'
+          deny:
+            - pkg: 'github.com/acorndb/portcullis/backend/service'
+              desc: 'internal is the model/infrastructure layer; move the logic up to service instead'
+            - pkg: 'github.com/acorndb/portcullis/backend/handler'
+              desc: 'internal must not depend on the HTTP layer'
+            - pkg: 'github.com/acorndb/portcullis/backend/biz/handler'
+              desc: 'internal must not depend on the HTTP transport layer'
+            - pkg: 'github.com/acorndb/portcullis/backend/biz/common'
+              desc: 'internal must not depend on the HTTP transport layer'
+            - pkg: 'github.com/acorndb/portcullis/backend/biz/service'
+              desc: 'internal must not depend on the application layer'
+            - pkg: 'github.com/acorndb/portcullis/backend/app'
+              desc: 'internal must not depend on the composition root'
+        internal-no-web:
+          files:
+            - 'internal/**'
+            - '**/internal/**'
+          deny:
+            - pkg: 'github.com/cloudwego/hertz'
+              desc: 'HTTP transport belongs to app/ and biz/; internal must stay framework-free'
+        service-no-transport:
+          files:
+            - 'service/**'
+            - '**/service/**'
+          deny:
+            - pkg: 'github.com/acorndb/portcullis/backend/biz/handler'
+              desc: 'service must not depend on the HTTP transport layer'
+            - pkg: 'github.com/acorndb/portcullis/backend/biz/common'
+              desc: 'service must not depend on the HTTP transport layer'
+            - pkg: 'github.com/cloudwego/hertz'
+              desc: 'service must not depend on the HTTP framework'
+        pkg-no-project:
+          files:
+            - 'pkg/**'
+            - '**/pkg/**'
+          deny:
+            - pkg: 'github.com/acorndb/portcullis/backend/internal'
+              desc: 'pkg holds business-agnostic utilities; project-coupled code belongs in internal/'
+            - pkg: 'github.com/acorndb/portcullis/backend/service'
+              desc: 'pkg must not depend on the application layer'
+            - pkg: 'github.com/acorndb/portcullis/backend/handler'
+              desc: 'pkg must not depend on the HTTP layer'
+            - pkg: 'github.com/acorndb/portcullis/backend/app'
+              desc: 'pkg must not depend on the composition root'
+            - pkg: 'github.com/acorndb/portcullis/backend/cmd'
+              desc: 'pkg must not depend on executables'
+        service-no-gorm:
+          files:
+            - 'service/**'
+            - '**/service/**'
+          deny:
+            - pkg: 'gorm.io/gorm'
+              desc: 'repository access belongs to the model layer (internal/models/**); service only orchestrates'
+        handler-no-gorm:
+          files:
+            - 'handler/**'
+            - '**/handler/**'
+          deny:
+            - pkg: 'gorm.io/gorm'
+              desc: 'handlers must not touch the database; go through service'
+        handler-no-app:
+          files:
+            - 'handler/**'
+            - '**/handler/**'
+          deny:
+            - pkg: 'github.com/acorndb/portcullis/backend/app'
+              desc: 'handlers must not depend on the composition root'
+  exclusions:
+    generated: lax
+    rules:
+      - path: '^cmd/'
+        linters:
+          - forbidigo
+      - path: '_test\.go$'
+        linters:
+          - dupl
+          - forbidigo
+          - funlen
+          - gocognit
+
+# Do not truncate the report: a capped run can hide new violations behind
+# pre-existing ones with the same message.
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0

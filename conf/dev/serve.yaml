@@ -1,0 +1,40 @@
+# Local development configuration for `portcullis serve`.
+# DEV ONLY: credentials and keys here are not for shared or production use.
+environment: development
+
+server:
+  listen_address: 127.0.0.1:8080
+  shutdown_grace_seconds: 20
+  read_header_timeout_seconds: 10
+  read_timeout_seconds: 60
+  write_timeout_seconds: 120
+  idle_timeout_seconds: 120
+
+# MySQL metadata store: identity, database catalog, work orders and every other domain table.
+metadata_mysql:
+  dsn: "portcullis:PortcullisDev2026!@tcp(127.0.0.1:33069)/portcullis?parseTime=true&charset=utf8mb4"
+
+# Relative to the repository root: start the binary from the repo root or
+# override PORTCULLIS_KEY_PROVIDER_PATH with an absolute path.
+key_provider:
+  kind: file
+  path: conf/dev/keyring.json
+
+logging:
+  level: debug
+  format: json
+
+observability:
+  service_name: portcullis
+  deployment_id: portcullis-dev
+  instance_id: local-dev
+
+session:
+  cookie_name: portcullis_session
+  secure: false
+
+outbound:
+  allow_loopback_datasource: true
+
+trusted_proxies:
+  - 127.0.0.1/32

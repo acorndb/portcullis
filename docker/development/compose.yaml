@@ -1,0 +1,54 @@
+name: portcullis-v4-development
+
+services:
+  mysql:
+    image: mysql:8.4
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: ${PORTCULLIS_DEV_MYSQL_DB:-portcullis}
+      MYSQL_USER: ${PORTCULLIS_DEV_MYSQL_USER:-portcullis}
+      MYSQL_PASSWORD: ${PORTCULLIS_DEV_MYSQL_PASSWORD:?set PORTCULLIS_DEV_MYSQL_PASSWORD}
+      MYSQL_ROOT_PASSWORD: ${PORTCULLIS_DEV_MYSQL_ROOT_PASSWORD:?set PORTCULLIS_DEV_MYSQL_ROOT_PASSWORD}
+      # Explicit addrguard development bypass: this dev stack publishes the metadata DB
+      # on host loopback, so host-side `serve` must start with
+      # PORTCULLIS_ALLOW_LOOPBACK_TARGETS=1. Declared here to make the dev stack
+      # environment surface explicit (only local dev and CI integration stacks may set
+      # it, never production deployment manifests).
+      PORTCULLIS_ALLOW_LOOPBACK_TARGETS: "1"
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_0900_ai_ci
+    ports:
+      - "${PORTCULLIS_DEV_MYSQL_PORT:-33069}:3306"
+    volumes:
+      - portcullis-v4-mysql:/var/lib/mysql
+      - ./db/mysql/schema.sql:/docker-entrypoint-initdb.d/001_schema.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "MYSQL_PWD=$$MYSQL_PASSWORD mysqladmin ping -h 127.0.0.1 -u$$MYSQL_USER --silent"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+      start_period: 5s
+    security_opt:
+      - no-new-privileges:true
+
+  redis:
+    image: redis:7.4-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory-policy", "noeviction"]
+    ports:
+      - "${PORTCULLIS_DEV_REDIS_PORT:-63790}:6379"
+    volumes:
+      - portcullis-v4-redis:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+      start_period: 2s
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  portcullis-v4-mysql:
+  portcullis-v4-redis:

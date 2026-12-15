@@ -1,0 +1,155 @@
+name: "🐛 Bug Report / 问题反馈 (v4 Only)"
+description: "Report a reproducible bug in Portcullis v4 (v3 is no longer maintained) / 报告可复现的 Portcullis v4 缺陷（v3 已停止维护）"
+title: "[Bug]: "
+labels: ["v4", "bug", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        > **⚠️ Version Policy / 版本支持声明**
+        > **Portcullis v3 and earlier versions are End-of-Life and are no longer maintained.** Issues are accepted for **Portcullis v4 (`v4.x`) only**; issues targeting v3 will be automatically closed. Legacy v3 users please refer to the [v3 → v4 Migration Guide](https://docs.portcullis.example/en/operations/migration-v3-to-v4).
+        >
+        > **Portcullis v3 及更早版本已停止维护，不再受理 v3 相关 Issue。** 本仓库仅受理 **Portcullis v4（`v4.x`）** 问题反馈，涉及 v3 的 Issue 将被自动关闭。旧版用户请参考 [v3 → v4 升级迁移指南](https://docs.portcullis.example/operations/migration-v3-to-v4)。
+
+        > **Security Notice / 安全提示**: Never paste real database passwords, API keys, TLS private keys, cookies, or sensitive production data. Please redact credentials and PII before submitting.
+        > 切勿粘贴真实数据库密码、AI API Key、TLS 私钥、Cookie 或生产敏感业务数据，提交前请务必脱敏。
+
+  - type: dropdown
+    id: major_version
+    attributes:
+      label: "🏷️ Major Version / 主版本（必须为 v4）"
+      description: "Only Portcullis v4 is maintained. Selecting v3 or earlier will automatically close this issue. / 仅维护 Portcullis v4，选择 v3 及更早版本将被自动关闭。"
+      options:
+        - "v4 (v4.x / Public Beta)"
+        - "v3 or earlier (EOL - Not Maintained / 已停止维护，不受理)"
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: "📌 Exact Portcullis v4 Version / 具体 v4 版本号"
+      description: "Image tag or `portcullis version` output (must start with `v4`, e.g., `v4.0.0-rc.5` or commit SHA). / 请填写 v4 镜像 Tag 或 `portcullis version` 输出（如 `v4.0.0-rc.5`）。"
+      placeholder: "e.g. v4.0.0-rc.5"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: deployment
+    attributes:
+      label: "📦 Deployment Method / 部署方式"
+      description: "How is Portcullis deployed? / 您当前的部署方式？"
+      options:
+        - "Docker Compose (docker-compose.yml)"
+        - "Kubernetes (backend/deploy/k8s)"
+        - "Standalone Binary / Source Build"
+        - "Local Development (Vite + Go)"
+        - "Other / 其他"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: module
+    attributes:
+      label: "🧩 Affected Module / 涉及模块"
+      description: "Select one or more modules related to this issue. / 请选择一个或多个相关功能模块。"
+      multiple: true
+      options:
+        - "AI SQL Precheck & Review Engine (AI 预审引擎)"
+        - "Database AI Assistant (数据库 AI 助手)"
+        - "Change Orders & Multi-Stage Approval (变更工单与审批流)"
+        - "Execution, Scheduling & Built-in gh-ost (执行、预约与在线改表)"
+        - "Automatic SQL Rollback (自动 SQL 回滚)"
+        - "Governed Read-Only Query & Masking (只读查询与脱敏导出)"
+        - "SQL Performance Diagnostics (SQL 性能诊断)"
+        - "Auth, RBAC, LDAP & OIDC SSO (认证、权限组与单点登录)"
+        - "Notification Center & Audit Logs (通知中心与审计日志)"
+        - "v3 → v4 Migration CLI (旧版升级迁移)"
+        - "Web UI / Frontend (前端界面)"
+        - "HTTP API / Agent Skill (/api/v4/*)"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: target_engine
+    attributes:
+      label: "🗄️ Target Database Engine / 目标数据库引擎"
+      description: "Select the target datasource engine if applicable. / 如涉及目标数据源，请选择对应引擎。"
+      multiple: true
+      options:
+        - "MySQL 8.0"
+        - "MySQL 5.7"
+        - "PostgreSQL 14–18"
+        - "TiDB (MySQL Mode)"
+        - "OceanBase (MySQL Mode)"
+        - "PolarDB (MySQL Mode)"
+        - "PolarDB (PostgreSQL Mode)"
+        - "Not Applicable / 不涉及"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: ai_profile
+    attributes:
+      label: "🤖 AI Provider & Privacy Track / AI 模型轨道（如涉及 AI 功能）"
+      description: "Only required when reporting AI Precheck, AI Assistant, or AI Diagnostics issues. / 仅在反馈 AI 预审、助手或诊断问题时选择。"
+      options:
+        - "Not Applicable / 不涉及 AI"
+        - "default — Public / Cloud OpenAI-Compatible API (Anonymized)"
+        - "san — Local Self-Hosted Model via vLLM / Ollama (Raw-SQL Native)"
+        - "Other OpenAI-Compatible Self-Hosted Model"
+    validations:
+      required: false
+
+  - type: textarea
+    id: description
+    attributes:
+      label: "🐛 What Happened? / 问题描述"
+      description: "Describe the unexpected behavior clearly. Include any API `err_code` (e.g., `2008`, `3002`), HTTP status, or `trace_id` if visible. / 请清晰描述异常现象，如有接口 `err_code`、HTTP 状态码或 `trace_id` 请一并附上。"
+      placeholder: "Describe what went wrong..."
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: "🔁 Steps to Reproduce / 复现步骤"
+      description: "Provide minimal step-by-step instructions and a sanitized minimal SQL snippet (if applicable). / 请提供最小化复现步骤及脱敏后的 SQL 示例。"
+      placeholder: |
+        1. Create a change_review flow bound to MySQL 8.0...
+        2. Run AI Precheck with SQL: `ALTER TABLE ...`
+        3. Click Submit / Execute...
+        4. Observe error...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: "🎯 Expected Behavior / 期望结果"
+      description: "What did you expect to happen instead? / 您期望的正常表现是什么？"
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: "📋 Sanitized Logs, Browser Console or Screenshots / 脱敏日志与截图"
+      description: "Paste relevant backend logs, browser console errors, or drag-and-drop screenshots here. / 请粘贴已脱敏的后端日志、浏览器控制台报错或直接拖入截图。"
+      render: text
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: "✅ Pre-Submission Checklist / 提交前确认"
+      options:
+        - label: "I confirm this issue applies to **Portcullis v4** (I understand Portcullis v3 and earlier are no longer maintained). / 我确认本问题发生在 **Portcullis v4**（已知悉 v3 及更早版本已停止维护）。"
+          required: true
+        - label: "I have checked the [official docs](https://docs.portcullis.example) and searched existing [Issues](https://github.com/acorndb/portcullis/issues) & [Discussions](https://github.com/acorndb/portcullis/discussions) to avoid duplicates. / 我已查阅官方文档并检索过已有 Issues 与 Discussions，确认非重复问题。"
+          required: true
+        - label: "I confirm this is a concrete Portcullis v4 bug rather than a general usage or deployment question (Q&A belongs in Discussions). / 我确认这是 Portcullis v4 的具体缺陷，而非使用或部署咨询。"
+          required: true
+        - label: "I have redacted all passwords, API keys, tokens, private hostnames, and production PII from SQL, logs, and screenshots. / 我已对所有密码、密钥、敏感主机名与生产数据完成脱敏。"
+          required: true

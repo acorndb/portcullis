@@ -1,0 +1,235 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>SQL 查询 · Portcullis 原型</title>
+  <link rel="stylesheet" href="styles.css?v=3" />
+</head>
+<body class="">
+  <div class="app">
+    <aside class="sidebar">
+    <div class="brand"><div class="logo"></div><span class="brand-name">Portcullis</span></div>
+    <nav class="nav">
+      <div class="nav-top"><a class="nav-item " href="home.html" title="首页"><svg class="" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 10 9-7 9 7v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/><path d="M9 21V12h6v9"/></svg><span>首页</span></a></div><div class="nav-sep"></div>
+      <div class="nav-group-block  " data-group="workbench">
+        <button class="nav-group-toggle" type="button" aria-expanded="true">
+          <span>工作台</span>
+          <span class="group-badge">2</span>
+          <svg class="chev" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+        </button>
+        <div class="nav-items"><div class="nav-items-inner">
+        <a class="nav-item " href="workbench-tickets.html" title="工单管理"><svg class="" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6"/><path d="M8 13h8M8 17h5"/></svg><span>工单管理</span><span class="nav-badge">2</span></a>
+        <a class="nav-item active" href="query-console.html" title="SQL 查询"><svg class="" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m16 18 6-6-6-6M8 6l-6 6 6 6"/></svg><span>SQL 查询</span></a>
+        </div></div>
+      </div>
+      <div class="nav-group-block  " data-group="audit">
+        <button class="nav-group-toggle" type="button" aria-expanded="true">
+          <span>审计</span>
+          
+          <svg class="chev" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+        </button>
+        <div class="nav-items"><div class="nav-items-inner">
+        <a class="nav-item " href="audit-records.html" title="审计记录"><svg class="" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-8 9-4.5-1.5-8-4-8-9V5l8-3 8 3Z"/><path d="m9 12 2 2 4-4"/></svg><span>审计记录</span></a>
+        </div></div>
+      </div>
+      <div class="nav-group-block admin-only " data-group="admin">
+        <button class="nav-group-toggle" type="button" aria-expanded="true">
+          <span>管理</span>
+          
+          <svg class="chev" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+        </button>
+        <div class="nav-items"><div class="nav-items-inner">
+        <a class="nav-item " href="admin-diagnostics.html" title="SQL 诊断"><svg class="" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg><span>SQL 诊断</span></a>
+        <a class="nav-item " href="admin-users.html" title="用户"><svg class="" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg><span>用户</span></a>
+        <a class="nav-item " href="datasource-access.html" title="数据源"><svg class="" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v6c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 11v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/></svg><span>数据源</span></a>
+        <a class="nav-item " href="admin-flows.html" title="流程"><svg class="" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="8" height="8" x="3" y="3" rx="2"/><path d="M7 11v4a2 2 0 0 0 2 2h4"/><rect width="8" height="8" x="13" y="13" rx="2"/></svg><span>流程</span></a>
+        <a class="nav-item " href="admin-groups.html" title="权限组"><svg class="" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-8 9-4.5-1.5-8-4-8-9V5l8-3 8 3Z"/><path d="m9 12 2 2 4-4"/></svg><span>权限组</span></a>
+        <a class="nav-item " href="admin-announcements.html" title="公告管理"><svg class="" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 11 18-5v12L3 14v-3Z"/><path d="M11.6 16.8a3 3 0 1 1-5.8-1.6"/></svg><span>公告管理</span></a>
+        <a class="nav-item " href="admin-settings.html" title="系统设置"><svg class="" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2Z"/><circle cx="12" cy="12" r="3"/></svg><span>系统设置</span></a>
+        </div></div>
+      </div>
+      <div class="nav-group-block  dba-only" data-group="backup">
+        <button class="nav-group-toggle" type="button" aria-expanded="true">
+          <span>备份恢复</span>
+          
+          <svg class="chev" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+        </button>
+        <div class="nav-items"><div class="nav-items-inner">
+        <a class="nav-item " href="backup.html" title="备份"><svg class="" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/></svg><span>备份</span></a>
+        <a class="nav-item " href="restore.html" title="恢复"><svg class="" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg><span>恢复</span></a>
+        </div></div>
+      </div>
+      <div class="nav-group-block admin-only " data-group="review">
+        <button class="nav-group-toggle" type="button" aria-expanded="true">
+          <span>审核引擎</span>
+          
+          <svg class="chev" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+        </button>
+        <div class="nav-items"><div class="nav-items-inner">
+        <a class="nav-item " href="review-providers.html" title="Provider管理"><svg class="" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="7.5" cy="15.5" r="5.5"/><path d="m21 2-9.6 9.6"/><path d="m15.5 7.5 3 3L22 7l-3-3"/></svg><span>Provider管理</span></a>
+        <a class="nav-item " href="review-skills.html" title="审核技能"><svg class="" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg><span>审核技能</span></a>
+        <a class="nav-item " href="review-knowledge.html" title="内部经验"><svg class="" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2Z"/></svg><span>内部经验</span></a>
+        <a class="nav-item " href="review-budget.html" title="AI预算"><svg class="" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" x2="12" y1="2" y2="22"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg><span>AI预算</span></a>
+        <a class="nav-item " href="review-rulesets.html" title="规则集"><svg class="" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z"/><path d="m22 12.5-9.17 4.16a2 2 0 0 1-1.66 0L2 12.5"/><path d="m22 17.5-9.17 4.16a2 2 0 0 1-1.66 0L2 17.5"/></svg><span>规则集</span></a>
+        </div></div>
+      </div>
+    </nav>
+    <div class="sidebar-foot">
+      <div class="avatar">林</div>
+      <div class="who">
+        <b>林晓</b>
+        <span class="role-label">平台管理员</span>
+        <button class="role-switch" type="button" data-role-toggle title="原型：切换管理员 / DBA / 普通用户视角">切换视角</button>
+      </div>
+    </div>
+  </aside>
+    <div class="main">
+      <header class="topbar">
+    <button class="icon-btn" type="button" data-sidebar-toggle aria-label="折叠侧边栏" title="折叠侧边栏"><svg class="" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/></svg></button>
+    <div class="global-search"><svg class="" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg><span>搜索页面或输入命令…</span><kbd>⌘K</kbd></div>
+    <div class="top-actions">
+      <a class="version-link" href="#" data-toast="原型：打开更新日志">
+        <svg class="" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-8 9-4.5-1.5-8-4-8-9V5l8-3 8 3Z"/><path d="m9 12 2 2 4-4"/></svg>
+        <span>v4.0.0-rc.12</span>
+        <span class="version-sep">·</span>
+        <span class="version-ok"><span class="dot-ok"></span>已是最新</span>
+        <span class="version-sep">·</span>
+        <span>更新日志 →</span>
+      </a>
+      <button class="icon-btn" aria-label="外观"><svg class="" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg></button>
+      <button class="icon-btn lang-btn" aria-label="语言">文A <svg class="" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
+      <a class="avatar sm" href="profile.html" title="个人中心">林</a>
+    </div>
+  </header>
+      <div class="content flush">
+        
+  <div class="page-head">
+    <div><h1 class="page-title">SQL 查询</h1></div>
+    
+  </div>
+  <div class="console">
+    <div class="console-left">
+      
+  <div class="card db-select-card">
+    <div class="card-body" style="padding:12px 14px">
+      <div class="label" style="margin-bottom:6px">数据库</div>
+      <select class="select" id="db-select" aria-label="选择数据库">
+        <optgroup label="MySQL">
+          <option value="demo_shop" selected>demo_shop</option>
+          <option value="demo_billing" >demo_billing</option>
+        </optgroup>
+        <optgroup label="PostgreSQL">
+          <option value="demo_analytics" >demo_analytics</option>
+          <option value="demo_crm" >demo_crm</option>
+        </optgroup>
+      </select>
+      <div class="hint" style="margin-top:6px">仅显示你有查询权限的数据库</div>
+    </div>
+  </div>
+      <div class="card tables-card">
+        <div class="card-head">
+          <span class="card-title">表 <span id="table-count" class="muted-2">(8)</span></span>
+          <div class="grow"></div>
+          <span class="muted-2" id="table-engine" style="font-size:11px">MySQL 8.0</span>
+        </div>
+        <div class="card-body" style="padding:8px 8px 0">
+          <div class="input-search"><svg class="" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg><input class="input" placeholder="搜索表名…" /></div>
+        </div>
+        <div class="tables-list" id="table-list">
+      <div class="tree-item " data-table="customers">
+        <svg class="" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18M3 15h18M9 3v18M15 3v18"/></svg><span>customers</span>
+      </div>
+      <div class="tree-item " data-table="products">
+        <svg class="" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18M3 15h18M9 3v18M15 3v18"/></svg><span>products</span>
+      </div>
+      <div class="tree-item active" data-table="orders">
+        <svg class="" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18M3 15h18M9 3v18M15 3v18"/></svg><span>orders</span>
+      </div>
+      <div class="tree-item " data-table="order_items">
+        <svg class="" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18M3 15h18M9 3v18M15 3v18"/></svg><span>order_items</span>
+      </div>
+      <div class="tree-item " data-table="payments">
+        <svg class="" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18M3 15h18M9 3v18M15 3v18"/></svg><span>payments</span>
+      </div>
+      <div class="tree-item " data-table="refunds">
+        <svg class="" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18M3 15h18M9 3v18M15 3v18"/></svg><span>refunds</span>
+      </div>
+      <div class="tree-item " data-table="coupons">
+        <svg class="" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18M3 15h18M9 3v18M15 3v18"/></svg><span>coupons</span>
+      </div>
+      <div class="tree-item " data-table="shipments">
+        <svg class="" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18M3 15h18M9 3v18M15 3v18"/></svg><span>shipments</span>
+      </div></div>
+        <div class="card-foot" id="table-foot">显示 8 / 8 张表</div>
+      </div>
+    </div>
+
+    <div class="console-right">
+      <div class="card editor-card">
+        <div class="editor-tabs">
+          <div class="editor-tab active">查询 1 <svg class="" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></div>
+          <button class="icon-btn" style="width:24px;height:24px" data-toast="原型：新建查询标签"><svg class="" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+          <div class="grow"></div>
+        </div>
+        <div class="editor-toolbar">
+          <span class="muted-2" style="font-size:11.5px">Schema</span>
+          <select class="select" style="width:148px;height:30px" aria-label="选择 Schema">
+            <option>public</option>
+            <option>analytics</option>
+          </select>
+          <button class="btn btn-primary btn-sm"><svg class="" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3l14 9-14 9Z"/></svg>运行</button>
+          <button class="btn btn-sm" data-toast="原型：格式化 SQL"><svg class="" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m16 18 6-6-6-6M8 6l-6 6 6 6"/></svg>格式化</button>
+          <div class="grow"></div>
+          <a class="btn btn-sm" href="assistant.html"><svg class="" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg>AI 助手</a>
+          <a class="btn btn-sm" href="export-ticket.html"><svg class="" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/></svg>导出工单</a>
+          <button class="icon-btn" data-toast="原型：更多操作"><svg class="" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg></button>
+        </div>
+        <div class="sql-editor">
+          <div class="gutter"><div>1</div><div>2</div><div>3</div><div>4</div><div>5</div><div>6</div><div>7</div><div>8</div><div>9</div><div>10</div><div>11</div><div>12</div></div>
+          <pre class="sql-code"><span class="sql-k">select</span>
+  o.id,
+  o.status,
+  o.total_amount,
+  c.name <span class="sql-k">as</span> customer_name,
+  o.created_at
+<span class="sql-k">from</span> orders o
+<span class="sql-k">join</span> customers c <span class="sql-k">on</span> c.id = o.customer_id
+<span class="sql-k">where</span> o.created_at &gt;= <span class="sql-s">'2026-11-01'</span>
+<span class="sql-k">order by</span> o.created_at <span class="sql-k">desc</span>
+<span class="sql-k">limit</span> 100;</pre>
+        </div>
+        <div class="result-tabs">
+          <div class="result-tab active" data-tab="result">结果 (8)</div>
+          <div class="result-tab " data-tab="history">执行记录</div>
+        </div>
+        <div class="result-panel" data-panel="result" >
+          
+  <table class="table result-table">
+    <thead><tr><th>id</th><th>status</th><th class="num">total_amount</th><th>customer_name</th><th>created_at</th></tr></thead>
+    <tbody>
+      <tr><td>10482</td><td>paid</td><td class="num">1,286.00</td><td>上海蓝湖科技</td><td>2026-11-30 09:42:11</td></tr><tr><td>10481</td><td>pending</td><td class="num">328.50</td><td>杭州云栖商贸</td><td>2026-11-30 09:38:02</td></tr><tr><td>10480</td><td>paid</td><td class="num">4,960.00</td><td>北京知行数据</td><td>2026-11-30 09:21:47</td></tr><tr><td>10479</td><td>refunded</td><td class="num">899.00</td><td>深圳前海网络</td><td>2026-11-30 08:55:19</td></tr><tr><td>10478</td><td>paid</td><td class="num">2,150.00</td><td>成都星河互娱</td><td>2026-11-29 22:10:05</td></tr><tr><td>10477</td><td>pending</td><td class="num">76.00</td><td>武汉光谷软件</td><td>2026-11-29 21:44:30</td></tr><tr><td>10476</td><td>paid</td><td class="num">13,420.00</td><td>广州南沙物流</td><td>2026-11-29 20:18:12</td></tr><tr><td>10475</td><td>cancelled</td><td class="num">420.00</td><td>南京建邺传媒</td><td>2026-11-29 19:02:55</td></tr>
+    </tbody>
+  </table>
+          <div class="result-status"><span class="status-ok">执行成功</span><span>12ms</span><span>返回 8 行</span><div class="grow"></div><span>已加载 8 行 · 结果完整</span></div>
+        </div>
+        <div class="result-panel" data-panel="history" hidden>
+          
+  <table class="table result-table">
+    <thead><tr><th>开始时间</th><th>SQL</th><th>状态</th><th>耗时</th><th></th></tr></thead>
+    <tbody>
+      <tr><td>11-30 10:42:18</td><td>select o.id, o.status, o.total_amount … limit 100</td><td><span class="status-ok">成功</span></td><td>12ms</td><td><a class="link" href="#">再次执行</a></td></tr><tr><td>11-30 10:31:02</td><td>select count(*) from orders where status = 'paid'</td><td><span class="status-ok">成功</span></td><td>4ms</td><td><a class="link" href="#">再次执行</a></td></tr><tr><td>11-30 09:58:44</td><td>select * from customers limit 50</td><td><span class="status-ok">成功</span></td><td>7ms</td><td><a class="link" href="#">再次执行</a></td></tr><tr><td>11-29 18:22:10</td><td>select * from orders where created_at > '2026-11-01'</td><td><span class="status-fail">失败</span></td><td>—</td><td><a class="link" href="#">再次执行</a></td></tr><tr><td>11-29 17:05:36</td><td>select * from order_items where order_id = 10482</td><td><span class="status-ok">成功</span></td><td>23ms</td><td><a class="link" href="#">再次执行</a></td></tr>
+    </tbody>
+  </table>
+        </div>
+      </div>
+    </div>
+  </div>
+      </div>
+    </div>
+  </div>
+  <div class="proto-badge">原型稿 · 非真实数据</div>
+  <div class="toast" id="toast"></div>
+  <script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,10 @@
+# FE-F13: Pinned release image build context (context = repo root, Dockerfile at
+# docker/release/Dockerfile). The allowlist sends only backend Go source and the
+# locked frontend/dist static assets produced by frontend-release-assets; frontend
+# source/dependencies, legacy references, artifacts, .git, etc. are excluded.
+**
+!backend/go.mod
+!backend/go.sum
+!backend/cmd/**
+!backend/internal/**
+!frontend/dist/**

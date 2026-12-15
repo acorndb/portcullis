@@ -1,0 +1,48 @@
+{
+  "contract_version": 1,
+  "deployment_id": "portcullis-dev",
+  "keys": [
+    {
+      "key_id": "dev-k1-payload",
+      "purpose": "payload",
+      "status": "encrypt_decrypt",
+      "created_at": "2026-12-02T00:00:00Z",
+      "key_base64": "6uf2L2ByFZ5XbthPJ/gNnvFeoMZrO05O86LPhB/sB2c="
+    },
+    {
+      "key_id": "dev-k1-sql-fp",
+      "purpose": "sql_fingerprint",
+      "status": "encrypt_decrypt",
+      "created_at": "2026-12-02T00:00:00Z",
+      "key_base64": "cxhFYgJwKEV5A3UwJqhW8r4GZ7BCuAR0u1epyYWwIk4="
+    },
+    {
+      "key_id": "dev-k1-identity",
+      "purpose": "identifier_token",
+      "status": "encrypt_decrypt",
+      "created_at": "2026-12-02T00:00:00Z",
+      "key_base64": "tOqMR5u3M1LHYCPSTd89FHjQ2z0QmWTw3bo08S6Fgzs="
+    },
+    {
+      "key_id": "dev-k1-settings",
+      "purpose": "settings_impact_token",
+      "status": "encrypt_decrypt",
+      "created_at": "2026-12-02T00:00:00Z",
+      "key_base64": "rDRDbzIi4MxS+0PUQ1gMq/f0s8/V89w4p4kNqwygUnU="
+    },
+    {
+      "key_id": "dev-k1-oidc",
+      "purpose": "oidc_state",
+      "status": "encrypt_decrypt",
+      "created_at": "2026-12-02T00:00:00Z",
+      "key_base64": "eiF7SXKVu6MA6QEpobPU9lL7TrjG1zt7weFtsfZc4J8="
+    },
+    {
+      "key_id": "dev-k1-affinity",
+      "purpose": "cursor_affinity",
+      "status": "encrypt_decrypt",
+      "created_at": "2026-12-02T00:00:00Z",
+      "key_base64": "umUiE2Cdr6ivxkk3DWUuP7rZXtSSuVELbSh1f5iTKCQ="
+    }
+  ]
+}
