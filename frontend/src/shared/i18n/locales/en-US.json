@@ -24,7 +24,6 @@
     "pending": "Not implemented yet",
     "ops": {
       "alerts": "Alert Center",
-      "sessions": "Sessions",
       "inspections": "Inspections",
       "playbooks": "Playbooks",
       "collection": "Collection"
@@ -32,7 +31,7 @@
     "backup": "Backup",
     "restore": "Restore",
     "admin": {
-      "users": "Users",
+      "users": "User Management",
       "datasources": "Database Management",
       "flows": "Workflows",
       "permissionGroups": "Permission Groups",

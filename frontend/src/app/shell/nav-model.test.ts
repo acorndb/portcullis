@@ -25,19 +25,20 @@ describe("navigation IA (end-state capability map, 2026-12-01)", () => {
     ]);
   });
 
-  it("运维管理 starts with 数据库管理 and keeps the operations entries; 备份恢复 is two dba entries outside /admin", () => {
+  it("运维管理 keeps the operations entries and ends with 数据库管理; 备份恢复 is two dba entries outside /admin", () => {
     const opsItems = NAV_GROUPS.find((group) => group.labelKey === "nav.group.ops")?.items.map(
       (item) => item.labelKey,
     );
     expect(opsItems).toEqual([
-      "nav.admin.datasources",
       "nav.ops.alerts",
-      "nav.ops.sessions",
       "nav.ops.inspections",
       "nav.ops.playbooks",
       "nav.ops.collection",
+      "nav.admin.datasources",
     ]);
-    const databaseItem = NAV_GROUPS.find((group) => group.labelKey === "nav.group.ops")?.items[0];
+    const databaseItem = NAV_GROUPS.find((group) => group.labelKey === "nav.group.ops")?.items.find(
+      (item) => item.labelKey === "nav.admin.datasources",
+    );
     expect(databaseItem?.to).toBe("/admin/databases");
     expect(databaseItem?.visibility).toBe("dba");
     const backupGroup = NAV_GROUPS.find((group) => group.labelKey === "nav.group.backup");
@@ -70,7 +71,6 @@ describe("navigation IA (end-state capability map, 2026-12-01)", () => {
     expect(disabled).toEqual([
       "nav.monitoringAlerts",
       "nav.ops.alerts",
-      "nav.ops.sessions",
       "nav.ops.inspections",
       "nav.ops.playbooks",
       "nav.ops.collection",

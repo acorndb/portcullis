@@ -7,7 +7,6 @@ import {
   DatabaseBackup,
   FileText,
   House,
-  ListOrdered,
   Megaphone,
   Radar,
   RotateCcw,
@@ -73,14 +72,13 @@ export const NAV_GROUPS: NavGroup[] = [
   {
     labelKey: "nav.group.ops",
     items: [
-      // Database management belongs to the DBA operations surface, not to the
-      // system-configuration group.
-      { labelKey: "nav.admin.datasources", to: "/admin/databases", icon: Database, visibility: "dba" },
       { labelKey: "nav.ops.alerts", to: "/admin/ops/alerts", icon: BellRing, visibility: "admin", disabled: true },
-      { labelKey: "nav.ops.sessions", to: "/admin/ops/sessions", icon: ListOrdered, visibility: "admin", disabled: true },
       { labelKey: "nav.ops.inspections", to: "/admin/ops/inspections", icon: ClipboardCheck, visibility: "admin", disabled: true },
       { labelKey: "nav.ops.playbooks", to: "/admin/ops/playbooks", icon: BookMarked, visibility: "admin", disabled: true },
       { labelKey: "nav.ops.collection", to: "/admin/ops/collection", icon: Radar, visibility: "admin", disabled: true },
+      // Database management belongs to the DBA operations surface, not to the
+      // system-configuration group.
+      { labelKey: "nav.admin.datasources", to: "/admin/databases", icon: Database, visibility: "dba" },
     ],
   },
   {

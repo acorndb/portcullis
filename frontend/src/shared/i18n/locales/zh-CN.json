@@ -24,7 +24,6 @@
     "pending": "暂未实现",
     "ops": {
       "alerts": "告警中心",
-      "sessions": "会话管理",
       "inspections": "巡检服务",
       "playbooks": "预案管理",
       "collection": "信息采集"
@@ -32,7 +31,7 @@
     "backup": "备份",
     "restore": "恢复",
     "admin": {
-      "users": "用户",
+      "users": "用户管理",
       "datasources": "数据库管理",
       "flows": "流程",
       "permissionGroups": "权限组",
