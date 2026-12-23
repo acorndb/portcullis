@@ -2,13 +2,13 @@ import { describe, expect, it } from "vitest";
 import { filterNavGroups, isNavItemActive, NAV_GROUPS } from "./nav-model";
 
 describe("navigation IA (end-state capability map, 2026-12-01)", () => {
-  it("declares 首页, 工作台, 观测诊断, 运维管理, 备份恢复 and 系统管理 in order", () => {
+  it("declares 首页, 工作台, 观测诊断, 备份恢复, 运维管理 and 系统管理 in order", () => {
     expect(NAV_GROUPS.map((group) => group.labelKey)).toEqual([
       undefined,
       "nav.group.workspace",
       "nav.group.observability",
-      "nav.group.ops",
       "nav.group.backup",
+      "nav.group.ops",
       "nav.group.admin",
     ]);
   });
@@ -79,12 +79,12 @@ describe("navigation IA (end-state capability map, 2026-12-01)", () => {
       "nav.observability.alerts",
       "nav.observability.dashboards",
       "nav.observability.performance",
+      "nav.backup",
+      "nav.restore",
       "nav.ops.logs",
       "nav.ops.inspections",
       "nav.ops.playbooks",
       "nav.ops.collection",
-      "nav.backup",
-      "nav.restore",
     ]);
   });
 

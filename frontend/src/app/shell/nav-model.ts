@@ -75,6 +75,14 @@ export const NAV_GROUPS: NavGroup[] = [
     ],
   },
   {
+    // Backup and restore are two dba entries; neither lives under the /admin prefix.
+    labelKey: "nav.group.backup",
+    items: [
+      { labelKey: "nav.backup", to: "/backup", icon: DatabaseBackup, visibility: "dba", disabled: true },
+      { labelKey: "nav.restore", to: "/restore", icon: RotateCcw, visibility: "dba", disabled: true },
+    ],
+  },
+  {
     labelKey: "nav.group.ops",
     items: [
       { labelKey: "nav.ops.logs", to: "/admin/ops/logs", icon: Logs, visibility: "admin", disabled: true },
@@ -84,14 +92,6 @@ export const NAV_GROUPS: NavGroup[] = [
       // Database management belongs to the DBA operations surface, not to the
       // system-configuration group.
       { labelKey: "nav.admin.datasources", to: "/admin/databases", icon: Database, visibility: "dba" },
-    ],
-  },
-  {
-    // Backup and restore are two dba entries; neither lives under the /admin prefix.
-    labelKey: "nav.group.backup",
-    items: [
-      { labelKey: "nav.backup", to: "/backup", icon: DatabaseBackup, visibility: "dba", disabled: true },
-      { labelKey: "nav.restore", to: "/restore", icon: RotateCcw, visibility: "dba", disabled: true },
     ],
   },
   {
