@@ -91,51 +91,43 @@ function SidebarGroupSection({ group }: { group: NavGroup }) {
       )}
       {collapsed ? null : (
         <SidebarGroupContent>
-          <div
-            className={cn(
-              topLevel
-                ? undefined
-                : "border-sidebar-border/80 ml-2.5 border-l pl-2.5 group-data-[collapsible=icon]:ml-0 group-data-[collapsible=icon]:border-l-0 group-data-[collapsible=icon]:pl-0",
-            )}
-          >
-            <SidebarMenu>
-              {group.items.map((item) => {
-                const label = t(item.labelKey);
-                if (item.disabled) {
-                  return (
-                    <SidebarMenuItem key={item.to}>
-                      <SidebarMenuButton
-                        disabled
-                        title={t("nav.pending")}
-                        className="hover:bg-transparent cursor-not-allowed opacity-50"
-                      >
-                        <item.icon />
-                        <span className="hide-menu">{label}</span>
-                      </SidebarMenuButton>
-                    </SidebarMenuItem>
-                  );
-                }
+          <SidebarMenu>
+            {group.items.map((item) => {
+              const label = t(item.labelKey);
+              if (item.disabled) {
                 return (
                   <SidebarMenuItem key={item.to}>
                     <SidebarMenuButton
-                      render={<Link to={item.to} />}
-                      isActive={isNavItemActive(item, pathname)}
-                      className={
-                        topLevel
-                          ? "px-2 tracking-wide text-sidebar-foreground/70 uppercase group-data-[collapsible=icon]:size-8! group-data-[collapsible=icon]:p-2! [&_svg]:size-[18px]"
-                          : undefined
-                      }
+                      disabled
+                      title={t("nav.pending")}
+                      className="hover:bg-transparent cursor-not-allowed opacity-50"
                     >
-                      {/* Top-level shortcuts are text-only when expanded; the icon returns on the collapsed rail. */}
-                      <item.icon className={topLevel ? "hidden group-data-[collapsible=icon]:block" : undefined} />
-                      {/* hide-menu lets the icon-mode hover expansion re-show the label */}
+                      <item.icon />
                       <span className="hide-menu">{label}</span>
                     </SidebarMenuButton>
                   </SidebarMenuItem>
                 );
-              })}
-            </SidebarMenu>
-          </div>
+              }
+              return (
+                <SidebarMenuItem key={item.to}>
+                  <SidebarMenuButton
+                    render={<Link to={item.to} />}
+                    isActive={isNavItemActive(item, pathname)}
+                    className={
+                      topLevel
+                        ? "px-2 tracking-wide text-sidebar-foreground/70 uppercase group-data-[collapsible=icon]:size-8! group-data-[collapsible=icon]:p-2! [&_svg]:size-[18px]"
+                        : undefined
+                    }
+                  >
+                    {/* Top-level shortcuts are text-only when expanded; the icon returns on the collapsed rail. */}
+                    <item.icon className={topLevel ? "hidden group-data-[collapsible=icon]:block" : undefined} />
+                    {/* hide-menu lets the icon-mode hover expansion re-show the label */}
+                    <span className="hide-menu">{label}</span>
+                  </SidebarMenuButton>
+                </SidebarMenuItem>
+              );
+            })}
+          </SidebarMenu>
         </SidebarGroupContent>
       )}
       {topLevel ? (
