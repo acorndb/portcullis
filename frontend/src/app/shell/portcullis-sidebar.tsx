@@ -122,11 +122,12 @@ function SidebarGroupSection({ group }: { group: NavGroup }) {
                       isActive={isNavItemActive(item, pathname)}
                       className={
                         topLevel
-                          ? "h-9 px-2.5 text-[13px] font-semibold group-data-[collapsible=icon]:size-8! group-data-[collapsible=icon]:p-2! [&_svg]:size-[18px]"
+                          ? "h-9 px-2 text-[13px] font-semibold group-data-[collapsible=icon]:size-8! group-data-[collapsible=icon]:p-2! [&_svg]:size-[18px]"
                           : undefined
                       }
                     >
-                      <item.icon />
+                      {/* Top-level shortcuts are text-only when expanded; the icon returns on the collapsed rail. */}
+                      <item.icon className={topLevel ? "hidden group-data-[collapsible=icon]:block" : undefined} />
                       {/* hide-menu lets the icon-mode hover expansion re-show the label */}
                       <span className="hide-menu">{label}</span>
                     </SidebarMenuButton>
