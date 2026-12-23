@@ -38,9 +38,6 @@ func TestQueryApplicationUnitHelpers(t *testing.T) {
 		t.Fatal("expected false on 23503")
 	}
 
-	if id1, id2 := newID(), newID(); id1 == "" || id2 == "" || id1 == id2 {
-		t.Fatalf("newID returned non-unique or empty IDs: %q, %q", id1, id2)
-	}
 	if h := idempotency.RequestHash("a", "b", "c"); h == "" || h != idempotency.RequestHash("a", "b", "c") || h == idempotency.RequestHash("c", "b", "a") {
 		t.Fatalf("idempotency.RequestHash determinism/order check failed: %q", h)
 	}

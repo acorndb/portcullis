@@ -13,7 +13,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/google/uuid"
 	"gorm.io/gorm"
 
 	"github.com/acorndb/portcullis/backend/internal/authorization/auditlog"
@@ -136,8 +135,6 @@ func (s *Services) SetMetadataCacheTTLForTest(d time.Duration) {
 
 // SetClockForTest injects the clock function for testing; called only in test builds.
 func (s *Services) SetClockForTest(fn func() time.Time) { s.nowFunc = fn }
-
-func newID() string { return uuid.NewString() }
 
 func (s *Services) now() time.Time {
 	if s.nowFunc == nil {

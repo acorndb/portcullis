@@ -169,29 +169,30 @@ func TestDialFuncUnixAndPath(t *testing.T) {
 // before connect; valid private addresses are allowed; non-IP literals fail closed (with bypass disabled).
 func TestControlGuard(t *testing.T) {
 	bypassOff(t)
-	if err := controlGuard("tcp", "169.254.169.254:5432", nil); !errors.Is(err, ErrAddressForbidden) {
+	guard := controlGuardFor(PurposeGeneric, "")
+	if err := guard("tcp", "169.254.169.254:5432", nil); !errors.Is(err, ErrAddressForbidden) {
 		t.Errorf("metadata dial = %v; want forbidden", err)
 	}
-	if err := controlGuard("tcp", "[::ffff:127.0.0.1]:3306", nil); !errors.Is(err, ErrAddressForbidden) {
+	if err := guard("tcp", "[::ffff:127.0.0.1]:3306", nil); !errors.Is(err, ErrAddressForbidden) {
 		t.Errorf("mapped loopback dial = %v; want forbidden", err)
 	}
-	if err := controlGuard("tcp", "[fe80::1%eth0]:5432", nil); !errors.Is(err, ErrAddressForbidden) {
+	if err := guard("tcp", "[fe80::1%eth0]:5432", nil); !errors.Is(err, ErrAddressForbidden) {
 		t.Errorf("zoned link-local dial = %v; want forbidden", err)
 	}
-	if err := controlGuard("tcp4", "10.2.3.4:3306", nil); err != nil {
+	if err := guard("tcp4", "10.2.3.4:3306", nil); err != nil {
 		t.Errorf("private dial = %v; want allow", err)
 	}
 	// SEC-0009: dial-time rejection of CGNAT/ULA ranges (cloud metadata ranges, including IPv4-mapped IPv6 forms).
-	if err := controlGuard("tcp", "100.100.100.200:80", nil); !errors.Is(err, ErrAddressForbidden) {
+	if err := guard("tcp", "100.100.100.200:80", nil); !errors.Is(err, ErrAddressForbidden) {
 		t.Errorf("aliyun metadata dial = %v; want forbidden", err)
 	}
-	if err := controlGuard("tcp", "[fd00:ec2::254]:80", nil); !errors.Is(err, ErrAddressForbidden) {
+	if err := guard("tcp", "[fd00:ec2::254]:80", nil); !errors.Is(err, ErrAddressForbidden) {
 		t.Errorf("aws imdsv6 dial = %v; want forbidden", err)
 	}
-	if err := controlGuard("tcp", "[::ffff:100.100.100.200]:80", nil); !errors.Is(err, ErrAddressForbidden) {
+	if err := guard("tcp", "[::ffff:100.100.100.200]:80", nil); !errors.Is(err, ErrAddressForbidden) {
 		t.Errorf("mapped cgnat dial = %v; want forbidden", err)
 	}
-	if err := controlGuard("tcp", "unix:/var/run/x:5432", nil); err == nil {
+	if err := guard("tcp", "unix:/var/run/x:5432", nil); err == nil {
 		t.Error("non-IP dial accepted")
 	}
 	// GuardedDialer against localhost (resolving to 127.0.0.1) must fail to dial (no network dependency:
@@ -231,10 +232,10 @@ func TestLoopbackBypassMatrix(t *testing.T) {
 	if err := CheckEndpoint("127.0.0.1", 5432); err != nil {
 		t.Errorf("bypass: CheckEndpoint(127.0.0.1) = %v; want allowed", err)
 	}
-	if err := controlGuard("tcp", "127.0.0.1:5432", nil); err != nil {
+	if err := controlGuardFor(PurposeGeneric, "")("tcp", "127.0.0.1:5432", nil); err != nil {
 		t.Errorf("bypass: controlGuard(127.0.0.1) = %v; want allowed", err)
 	}
-	if err := controlGuard("tcp", "[::1]:5432", nil); err != nil {
+	if err := controlGuardFor(PurposeGeneric, "")("tcp", "[::1]:5432", nil); err != nil {
 		t.Errorf("bypass: controlGuard(::1) = %v; want allowed", err)
 	}
 
@@ -256,13 +257,13 @@ func TestLoopbackBypassMatrix(t *testing.T) {
 	if err := ValidateHostForm("/var/run/pg.sock"); !errors.Is(err, ErrUnixSocket) {
 		t.Errorf("bypass: unix socket = %v; want still ErrUnixSocket", err)
 	}
-	if err := controlGuard("unix", "/tmp/db.sock", nil); !errors.Is(err, ErrUnixSocket) {
+	if err := controlGuardFor(PurposeGeneric, "")("unix", "/tmp/db.sock", nil); !errors.Is(err, ErrUnixSocket) {
 		t.Errorf("bypass: controlGuard(unix) = %v; want still ErrUnixSocket", err)
 	}
 	if _, err := DialFunc(time.Second)(context.Background(), "tcp", "/tmp/db.sock"); !errors.Is(err, ErrUnixSocket) {
 		t.Errorf("bypass: DialFunc(path) = %v; want still ErrUnixSocket", err)
 	}
-	if err := controlGuard("tcp", "169.254.169.254:80", nil); !errors.Is(err, ErrAddressForbidden) {
+	if err := controlGuardFor(PurposeGeneric, "")("tcp", "169.254.169.254:80", nil); !errors.Is(err, ErrAddressForbidden) {
 		t.Errorf("bypass: controlGuard(metadata) = %v; want still forbidden", err)
 	}
 	// Mixed resolution: valid private IP + metadata is still rejected as a whole (bypass only exempts loopback).
@@ -281,7 +282,7 @@ func TestLoopbackBypassMatrix(t *testing.T) {
 	if err := ValidateHostForm("127.0.0.1"); !errors.Is(err, ErrAddressForbidden) {
 		t.Errorf("no-bypass: ValidateHostForm(127.0.0.1) = %v; want forbidden", err)
 	}
-	if err := controlGuard("tcp", "127.0.0.1:5432", nil); !errors.Is(err, ErrAddressForbidden) {
+	if err := controlGuardFor(PurposeGeneric, "")("tcp", "127.0.0.1:5432", nil); !errors.Is(err, ErrAddressForbidden) {
 		t.Errorf("no-bypass: controlGuard(127.0.0.1) = %v; want forbidden", err)
 	}
 }

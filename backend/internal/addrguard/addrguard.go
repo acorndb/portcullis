@@ -25,7 +25,6 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"syscall"
 )
 
 // Purpose identifies the outbound connection category for purpose-scoped SSRF policy checks.
@@ -258,9 +257,4 @@ func ResolvePinned(ctx context.Context, purpose Purpose, host string, port int, 
 		return firstV4, nil
 	}
 	return firstAny, nil
-}
-
-// controlGuard preserves the legacy signature for PurposeGeneric unit checks.
-func controlGuard(network, address string, raw syscall.RawConn) error {
-	return controlGuardFor(PurposeGeneric, "")(network, address, raw)
 }

@@ -193,13 +193,3 @@ type identifierPart struct {
 	quoted bool
 	pos    int
 }
-
-func (w *walker) lookupAlias(part identifierPart) (tableIdentity, bool) {
-	table, ok := w.aliases[identityBindingKey(part.name, part.quoted)]
-	return table, ok
-}
-
-func (w *walker) lookupTable(part identifierPart) (tableIdentity, bool) {
-	table, ok := w.tables[identityBindingKey(part.name, part.quoted)]
-	return table, ok
-}

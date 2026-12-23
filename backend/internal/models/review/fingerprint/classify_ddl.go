@@ -1,8 +1,6 @@
 package fingerprint
 
 import (
-	"strings"
-
 	"github.com/acorndb/portcullis/backend/internal/models/review/privacy"
 )
 
@@ -792,6 +790,3 @@ func (w *walker) parseAlterActions() {
 		return
 	}
 }
-
-// toLowerName normalizes a lowercase comparison key.
-func toLowerName(s string) string { return strings.ToLower(s) }

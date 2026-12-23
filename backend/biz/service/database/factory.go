@@ -60,10 +60,6 @@ func (f *Factory) openTLSMaterial(m *DatabaseTLSMaterialModel) (*database.TLSMat
 	return OpenTLSEnvelope(f.crypter, m)
 }
 
-func splitTLSMaterial(verifyServer bool, serverName string, plain []byte) (*database.TLSMaterial, error) {
-	return SplitTLSMaterial(verifyServer, serverName, plain)
-}
-
 // ProbeResult is the structured result of a connection probe (excluding credentials).
 type ProbeResult struct {
 	Engine           string

@@ -389,8 +389,8 @@ func TestVersionConstraintOptionalAndMatrixDefault(t *testing.T) {
 // openTLSMaterialForTest constructs TLS material directly from plaintext bytes (for tests; bypasses envelope decryption).
 func (f *Factory) openTLSMaterialForTest(m *DatabaseTLSMaterialModel) (*database.TLSMaterial, error) {
 	// Reuse the splitting logic: replacing ciphertext parameters with decrypted plaintext is not possible on Open,
-	// so call the shared splitTLSMaterial implementation directly here.
-	return splitTLSMaterial(m.VerifyServer, ptr.Deref(m.ServerName), m.MaterialCiphertext)
+	// so call SplitTLSMaterial directly here.
+	return SplitTLSMaterial(m.VerifyServer, ptr.Deref(m.ServerName), m.MaterialCiphertext)
 }
 
 type stubDBResult struct{}

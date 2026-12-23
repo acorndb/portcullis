@@ -810,17 +810,8 @@ func TestCoverageBoostInternalValidityAndWalkerBranches(t *testing.T) {
 	if w.markQualifiedRef(0, []identifierPart{{name: "a"}, {name: "b"}, {name: "c"}, {name: "d"}}) {
 		t.Fatal("expected 4-part qualified ref unsupported (false)")
 	}
-	if _, ok := w.lookupAlias(identifierPart{name: "a"}); !ok {
-		t.Fatal("expected lookupAlias true")
-	}
-	if _, ok := w.lookupTable(identifierPart{name: "t1"}); !ok {
-		t.Fatal("expected lookupTable true")
-	}
 	if indexParenIsPrefixLength(lex.Tokens, -1) {
 		t.Fatal("expected indexParenIsPrefixLength(-1) false")
-	}
-	if toLowerName("ABC") != "abc" {
-		t.Fatal("toLowerName mismatch")
 	}
 
 	// Direct parseOrderItems call with COLLATE variants
@@ -920,9 +911,6 @@ func TestCoverageBoostInternalValidityAndWalkerBranches(t *testing.T) {
 	}
 	if got := (ValidityObject{Kind: ValidityObjectColumn, SchemaToken: "s", ParentToken: "p", Token: "c"}).String(); got == "" {
 		t.Fatal("expected non-empty ValidityObject.String()")
-	}
-	if canonicalValidityReason("  trimmed ") != "trimmed" {
-		t.Fatal("canonicalValidityReason mismatch")
 	}
 	if validityOperationOf("replace") != ValidityOperationInsert || validityOperationOf("unknown") != "" {
 		t.Fatal("validityOperationOf mismatch")

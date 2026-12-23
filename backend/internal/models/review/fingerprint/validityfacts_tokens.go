@@ -2,7 +2,6 @@ package fingerprint
 
 import (
 	"fmt"
-	"strings"
 )
 
 func validityOperationOf(kind string) ValidityOperation {
@@ -231,8 +230,4 @@ func topLevelSpans(toks []Token, start int) []tokenSpan {
 
 func (o ValidityObject) String() string {
 	return fmt.Sprintf("%s:%s/%s/%s", o.Kind, o.SchemaToken, o.ParentToken, o.Token)
-}
-
-func canonicalValidityReason(reason string) string {
-	return strings.TrimSpace(reason)
 }
