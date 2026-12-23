@@ -34,7 +34,11 @@ function stubCurrentUser(canAccessAdmin: boolean): Promise<void> {
   return settled;
 }
 
-function renderWithShellProviders(ui: React.ReactElement, initialEntry = "/workspace") {
+function renderWithShellProviders(
+  ui: React.ReactElement,
+  initialEntry = "/workspace",
+  defaultOpen = true,
+) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
@@ -42,7 +46,7 @@ function renderWithShellProviders(ui: React.ReactElement, initialEntry = "/works
     <MemoryRouter initialEntries={[initialEntry]}>
       <QueryClientProvider client={queryClient}>
         <SessionProvider>
-          <SidebarProvider>{ui}</SidebarProvider>
+          <SidebarProvider defaultOpen={defaultOpen}>{ui}</SidebarProvider>
         </SessionProvider>
       </QueryClientProvider>
     </MemoryRouter>,
@@ -71,6 +75,15 @@ describe("PortcullisSidebar", () => {
     expect(screen.queryByText("\u7ba1\u7406")).not.toBeInTheDocument();
     expect(screen.queryByText("\u5ba1\u6838\u5f15\u64ce")).not.toBeInTheDocument();
     expect(screen.queryByText("\u6211\u7684\u5de5\u5355")).not.toBeInTheDocument();
+  });
+
+  it("uses top-level group icons in the collapsed rail without rendering child entries", () => {
+    renderWithShellProviders(<PortcullisSidebar />, "/workspace", false);
+    expect(screen.getByRole("button", { name: "\u5de5\u4f5c\u53f0" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "\u7cfb\u7edf\u7ba1\u7406" })).toBeVisible();
+    expect(screen.queryByText("SQL \u67e5\u8be2")).not.toBeInTheDocument();
+    expect(screen.queryByText("\u7528\u6237\u7ba1\u7406")).not.toBeInTheDocument();
+    expect(screen.getByText("\u544a\u8b66\u4e2d\u5fc3")).toBeInTheDocument();
   });
 
   it("marks the active route", () => {

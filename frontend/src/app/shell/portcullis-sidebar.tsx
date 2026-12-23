@@ -24,7 +24,6 @@ const COLLAPSED_GROUPS_KEY = "portcullis.nav.collapsed.groups";
 const TOP_LEVEL_ITEM_CLASS =
   "h-9 gap-2 px-2 text-[13px] font-medium text-sidebar-foreground group-data-[collapsible=icon]:size-8! group-data-[collapsible=icon]:p-2!";
 const CHILD_ITEM_CLASS = "h-8 pr-2 pl-8 text-xs font-normal text-sidebar-foreground/75";
-const CHILD_ICON_CLASS = "hidden group-data-[collapsible=icon]:block";
 
 /** Collapsed-group state survives reloads; unavailable storage degrades to session-only. */
 function readCollapsedGroups(): Record<string, boolean> {
@@ -55,6 +54,7 @@ function writeCollapsedGroups(groups: Record<string, boolean>): void {
 function SidebarGroupSection({ group }: { group: NavGroup }) {
   const { t } = useTranslation();
   const { pathname } = useLocation();
+  const { state: sidebarState, setOpen } = useSidebar();
   const [collapsed, setCollapsed] = useState(
     () => group.labelKey !== undefined && readCollapsedGroups()[group.labelKey] === true,
   );
@@ -72,10 +72,31 @@ function SidebarGroupSection({ group }: { group: NavGroup }) {
   };
 
   const topLevel = group.labelKey === undefined;
+  const iconRail = sidebarState === "collapsed";
+  const groupLabel = group.labelKey === undefined ? "" : t(group.labelKey);
+  const openGroupFromRail = () => {
+    setCollapsed(false);
+    setOpen(true);
+  };
   return (
     <SidebarGroup>
-      {topLevel ? null : (
-        <SidebarGroupLabel className="h-9 p-0 text-sidebar-foreground group-data-[collapsible=icon]:hidden">
+      {topLevel ? null : iconRail ? (
+        <SidebarMenu>
+          <SidebarMenuItem>
+            <SidebarMenuButton
+              type="button"
+              onClick={openGroupFromRail}
+              aria-label={groupLabel}
+              title={groupLabel}
+              aria-expanded={!collapsed}
+              className={TOP_LEVEL_ITEM_CLASS}
+            >
+              {group.icon === undefined ? null : <group.icon aria-hidden="true" />}
+            </SidebarMenuButton>
+          </SidebarMenuItem>
+        </SidebarMenu>
+      ) : (
+        <SidebarGroupLabel className="h-9 p-0 text-sidebar-foreground">
           <button
             type="button"
             onClick={toggle}
@@ -85,7 +106,7 @@ function SidebarGroupSection({ group }: { group: NavGroup }) {
             {group.icon === undefined ? null : (
               <group.icon className="size-4 shrink-0" aria-hidden="true" />
             )}
-            <span className="min-w-0 flex-1 truncate">{t(group.labelKey ?? "")}</span>
+            <span className="min-w-0 flex-1 truncate">{groupLabel}</span>
             <ChevronDown
               className={cn(
                 "size-3.5 shrink-0 transition-transform duration-150",
@@ -96,7 +117,7 @@ function SidebarGroupSection({ group }: { group: NavGroup }) {
           </button>
         </SidebarGroupLabel>
       )}
-      {collapsed ? null : (
+      {iconRail && !topLevel ? null : collapsed ? null : (
         <SidebarGroupContent>
           <SidebarMenu>
             {group.items.map((item) => {
@@ -112,7 +133,7 @@ function SidebarGroupSection({ group }: { group: NavGroup }) {
                         "hover:bg-transparent cursor-not-allowed opacity-50",
                       )}
                     >
-                      <item.icon className={topLevel ? undefined : CHILD_ICON_CLASS} />
+                      {topLevel ? <item.icon aria-hidden="true" /> : null}
                       <span className="hide-menu">{label}</span>
                     </SidebarMenuButton>
                   </SidebarMenuItem>
@@ -125,8 +146,7 @@ function SidebarGroupSection({ group }: { group: NavGroup }) {
                     isActive={isNavItemActive(item, pathname)}
                     className={topLevel ? TOP_LEVEL_ITEM_CLASS : CHILD_ITEM_CLASS}
                   >
-                    {/* Group children are text-only when expanded; icons return on the collapsed rail. */}
-                    <item.icon className={topLevel ? undefined : CHILD_ICON_CLASS} />
+                    {topLevel ? <item.icon aria-hidden="true" /> : null}
                     {/* hide-menu lets the icon-mode hover expansion re-show the label */}
                     <span className="hide-menu">{label}</span>
                   </SidebarMenuButton>
