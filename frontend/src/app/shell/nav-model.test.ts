@@ -2,11 +2,14 @@ import { describe, expect, it } from "vitest";
 import { filterNavGroups, isNavItemActive, NAV_GROUPS } from "./nav-model";
 
 describe("navigation IA (end-state capability map, 2026-12-01)", () => {
-  it("declares 首页, 工作台, 观测诊断, 备份恢复, 运维管理 and 系统管理 in order", () => {
+  it("declares flat monitoring entries and collapsible groups in order", () => {
     expect(NAV_GROUPS.map((group) => group.labelKey)).toEqual([
       undefined,
       "nav.group.workspace",
-      "nav.group.observability",
+      undefined,
+      undefined,
+      undefined,
+      undefined,
       "nav.group.backup",
       "nav.group.ops",
       "nav.group.admin",
@@ -20,11 +23,12 @@ describe("navigation IA (end-state capability map, 2026-12-01)", () => {
     expect(workspaceItems).toEqual(["nav.query", "nav.tickets"]);
   });
 
-  it("观测诊断 is a first-level entry with alerts, dashboards, performance and diagnostics", () => {
-    const observabilityItems = NAV_GROUPS.find(
-      (group) => group.labelKey === "nav.group.observability",
-    )?.items.map((item) => item.labelKey);
-    expect(observabilityItems).toEqual([
+  it("alerts, dashboards, performance and diagnostics are flat top-level entries", () => {
+    const flatItems = NAV_GROUPS.filter((group) => group.labelKey === undefined).flatMap((group) =>
+      group.items.map((item) => item.labelKey),
+    );
+    expect(flatItems).toEqual([
+      "nav.home",
       "nav.observability.alerts",
       "nav.observability.dashboards",
       "nav.observability.performance",
@@ -114,13 +118,19 @@ describe("navigation IA (end-state capability map, 2026-12-01)", () => {
 });
 
 describe("filterNavGroups", () => {
-  it("shows only user-visible groups to a plain user", () => {
-    const visible = filterNavGroups(NAV_GROUPS, "user");
-    expect(visible.map((group) => group.labelKey)).toEqual([
-      undefined,
-      "nav.group.workspace",
-      "nav.group.observability",
-      "nav.group.admin",
+  it("shows only user-visible entries to a plain user", () => {
+    const visibleKeys = filterNavGroups(NAV_GROUPS, "user").flatMap((group) =>
+      group.items.map((item) => item.labelKey),
+    );
+    expect(visibleKeys).toEqual([
+      "nav.home",
+      "nav.query",
+      "nav.tickets",
+      "nav.observability.alerts",
+      "nav.observability.dashboards",
+      "nav.observability.performance",
+      "nav.observability.diagnostics",
+      "nav.auditRecords",
     ]);
   });
 

@@ -6,7 +6,6 @@
     "home": "首页",
     "group": {
       "workspace": "工作台",
-      "observability": "观测诊断",
       "query": "查询",
       "ops": "运维管理",
       "admin": "系统管理",

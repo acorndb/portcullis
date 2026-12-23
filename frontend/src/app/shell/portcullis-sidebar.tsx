@@ -21,6 +21,10 @@ import { cn } from "@/shared/lib/utils";
 import { BrandLogo } from "./brand-logo";
 
 const COLLAPSED_GROUPS_KEY = "portcullis.nav.collapsed.groups";
+const TOP_LEVEL_ITEM_CLASS =
+  "h-9 gap-2 px-2 text-[13px] font-medium text-sidebar-foreground group-data-[collapsible=icon]:size-8! group-data-[collapsible=icon]:p-2!";
+const CHILD_ITEM_CLASS = "h-8 pr-2 pl-8 text-xs font-normal text-sidebar-foreground/75";
+const CHILD_ICON_CLASS = "hidden group-data-[collapsible=icon]:block";
 
 /** Collapsed-group state survives reloads; unavailable storage degrades to session-only. */
 function readCollapsedGroups(): Record<string, boolean> {
@@ -69,16 +73,19 @@ function SidebarGroupSection({ group }: { group: NavGroup }) {
 
   const topLevel = group.labelKey === undefined;
   return (
-    <SidebarGroup className={topLevel ? "pb-0" : undefined}>
+    <SidebarGroup>
       {topLevel ? null : (
-        <SidebarGroupLabel className="p-0 tracking-wide uppercase">
+        <SidebarGroupLabel className="h-9 p-0 text-sidebar-foreground group-data-[collapsible=icon]:hidden">
           <button
             type="button"
             onClick={toggle}
             aria-expanded={!collapsed}
-            className="hover:text-foreground flex h-full w-full items-center justify-between gap-2 rounded-md px-2 text-left"
+            className="hover:bg-sidebar-accent hover:text-sidebar-accent-foreground flex h-full w-full items-center gap-2 rounded-md px-2 text-left text-[13px] font-medium"
           >
-            <span>{t(group.labelKey ?? "")}</span>
+            {group.icon === undefined ? null : (
+              <group.icon className="size-4 shrink-0" aria-hidden="true" />
+            )}
+            <span className="min-w-0 flex-1 truncate">{t(group.labelKey ?? "")}</span>
             <ChevronDown
               className={cn(
                 "size-3.5 shrink-0 transition-transform duration-150",
@@ -100,9 +107,12 @@ function SidebarGroupSection({ group }: { group: NavGroup }) {
                     <SidebarMenuButton
                       disabled
                       title={t("nav.pending")}
-                      className="hover:bg-transparent cursor-not-allowed opacity-50"
+                      className={cn(
+                        topLevel ? TOP_LEVEL_ITEM_CLASS : CHILD_ITEM_CLASS,
+                        "hover:bg-transparent cursor-not-allowed opacity-50",
+                      )}
                     >
-                      <item.icon />
+                      <item.icon className={topLevel ? undefined : CHILD_ICON_CLASS} />
                       <span className="hide-menu">{label}</span>
                     </SidebarMenuButton>
                   </SidebarMenuItem>
@@ -113,14 +123,10 @@ function SidebarGroupSection({ group }: { group: NavGroup }) {
                   <SidebarMenuButton
                     render={<Link to={item.to} />}
                     isActive={isNavItemActive(item, pathname)}
-                    className={
-                      topLevel
-                        ? "px-2 tracking-wide text-sidebar-foreground/70 uppercase group-data-[collapsible=icon]:size-8! group-data-[collapsible=icon]:p-2! [&_svg]:size-[18px]"
-                        : undefined
-                    }
+                    className={topLevel ? TOP_LEVEL_ITEM_CLASS : CHILD_ITEM_CLASS}
                   >
-                    {/* Top-level shortcuts are text-only when expanded; the icon returns on the collapsed rail. */}
-                    <item.icon className={topLevel ? "hidden group-data-[collapsible=icon]:block" : undefined} />
+                    {/* Group children are text-only when expanded; icons return on the collapsed rail. */}
+                    <item.icon className={topLevel ? undefined : CHILD_ICON_CLASS} />
                     {/* hide-menu lets the icon-mode hover expansion re-show the label */}
                     <span className="hide-menu">{label}</span>
                   </SidebarMenuButton>
@@ -130,11 +136,11 @@ function SidebarGroupSection({ group }: { group: NavGroup }) {
           </SidebarMenu>
         </SidebarGroupContent>
       )}
-      {topLevel ? (
+      {group.separatorAfter === true ? (
         <div
           role="separator"
-          data-slot="sidebar-top-separator"
-          className="bg-sidebar-border mx-2 mt-1 mb-0.5 h-px shrink-0 group-data-[collapsible=icon]:mx-2"
+          data-slot="sidebar-section-separator"
+          className="bg-sidebar-border mx-2 my-1 h-px shrink-0 group-data-[collapsible=icon]:mx-2"
         />
       ) : null}
     </SidebarGroup>

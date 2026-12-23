@@ -6,7 +6,6 @@
     "home": "Home",
     "group": {
       "workspace": "Workspace",
-      "observability": "Observability & Diagnostics",
       "query": "SQL Console",
       "ops": "Operations",
       "admin": "System",
