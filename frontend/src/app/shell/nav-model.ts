@@ -8,6 +8,7 @@ import {
   FileText,
   Gauge,
   House,
+  Logs,
   Megaphone,
   Radar,
   RotateCcw,
@@ -76,7 +77,7 @@ export const NAV_GROUPS: NavGroup[] = [
   {
     labelKey: "nav.group.ops",
     items: [
-      { labelKey: "nav.auditRecords", to: "/records", icon: ScrollText, visibility: "all" },
+      { labelKey: "nav.ops.logs", to: "/admin/ops/logs", icon: Logs, visibility: "admin", disabled: true },
       { labelKey: "nav.ops.inspections", to: "/admin/ops/inspections", icon: ClipboardCheck, visibility: "admin", disabled: true },
       { labelKey: "nav.ops.playbooks", to: "/admin/ops/playbooks", icon: BookMarked, visibility: "admin", disabled: true },
       { labelKey: "nav.ops.collection", to: "/admin/ops/collection", icon: Radar, visibility: "admin", disabled: true },
@@ -98,6 +99,7 @@ export const NAV_GROUPS: NavGroup[] = [
     items: [
       { labelKey: "nav.admin.users", to: "/admin/users", icon: Users, visibility: "admin" },
       { labelKey: "nav.admin.announcements", to: "/admin/announcements", icon: Megaphone, visibility: "admin" },
+      { labelKey: "nav.auditRecords", to: "/records", icon: ScrollText, visibility: "all" },
       {
         labelKey: "nav.admin.settings",
         to: "/admin/settings",

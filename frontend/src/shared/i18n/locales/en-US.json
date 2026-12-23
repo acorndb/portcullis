@@ -27,6 +27,7 @@
       "diagnostics": "Diagnostics Service"
     },
     "ops": {
+      "logs": "Log Service",
       "inspections": "Inspections",
       "playbooks": "Playbooks",
       "collection": "Collection"

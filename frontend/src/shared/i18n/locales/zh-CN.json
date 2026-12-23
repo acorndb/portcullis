@@ -27,6 +27,7 @@
       "diagnostics": "诊断服务"
     },
     "ops": {
+      "logs": "日志服务",
       "inspections": "巡检服务",
       "playbooks": "预案管理",
       "collection": "信息采集"

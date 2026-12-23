@@ -55,11 +55,12 @@ describe("PortcullisSidebar", () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
   });
 
-  it("renders the workbench, observability and ops entries for the placeholder user", () => {
+  it("renders the workbench, observability and system entries for the placeholder user", () => {
     renderWithShellProviders(<PortcullisSidebar />);
     expect(screen.getByText("\u5de5\u4f5c\u53f0")).toBeVisible();
     expect(screen.getByText("\u89c2\u6d4b\u8bca\u65ad")).toBeVisible();
-    expect(screen.getByText("\u8fd0\u7ef4\u7ba1\u7406")).toBeVisible();
+    expect(screen.queryByText("\u8fd0\u7ef4\u7ba1\u7406")).not.toBeInTheDocument();
+    expect(screen.getByText("\u7cfb\u7edf\u7ba1\u7406")).toBeVisible();
     expect(screen.getByText("\u5ba1\u8ba1\u8bb0\u5f55")).toBeVisible();
     expect(screen.getByText("\u5de5\u5355\u7ba1\u7406")).toBeVisible();
     expect(screen.getByText("SQL \u67e5\u8be2")).toBeVisible();

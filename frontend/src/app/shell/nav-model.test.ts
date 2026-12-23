@@ -32,12 +32,12 @@ describe("navigation IA (end-state capability map, 2026-12-01)", () => {
     ]);
   });
 
-  it("运维管理 starts with 审计记录, keeps the operations entries and ends with 数据库管理; 备份恢复 is two dba entries outside /admin", () => {
+  it("运维管理 starts with 日志服务, keeps the operations entries and ends with 数据库管理; 备份恢复 is two dba entries outside /admin", () => {
     const opsItems = NAV_GROUPS.find((group) => group.labelKey === "nav.group.ops")?.items.map(
       (item) => item.labelKey,
     );
     expect(opsItems).toEqual([
-      "nav.auditRecords",
+      "nav.ops.logs",
       "nav.ops.inspections",
       "nav.ops.playbooks",
       "nav.ops.collection",
@@ -57,14 +57,14 @@ describe("navigation IA (end-state capability map, 2026-12-01)", () => {
     expect(backupGroup?.items.map((item) => item.to)).toEqual(["/backup", "/restore"]);
   });
 
-  it("系统管理 keeps configuration entries only — 数据库管理 moved to 运维管理", () => {
+  it("系统管理 keeps admin entries plus 审计记录 — 数据库管理 moved to 运维管理", () => {
     const adminItems = NAV_GROUPS.find((group) => group.labelKey === "nav.group.admin")?.items.map(
       (item) => item.labelKey,
     );
     expect(adminItems).toEqual([
       "nav.admin.users",
-
       "nav.admin.announcements",
+      "nav.auditRecords",
       "nav.admin.settings",
     ]);
     expect(adminItems).not.toContain("nav.admin.datasources");
@@ -79,6 +79,7 @@ describe("navigation IA (end-state capability map, 2026-12-01)", () => {
       "nav.observability.alerts",
       "nav.observability.dashboards",
       "nav.observability.performance",
+      "nav.ops.logs",
       "nav.ops.inspections",
       "nav.ops.playbooks",
       "nav.ops.collection",
@@ -113,13 +114,13 @@ describe("navigation IA (end-state capability map, 2026-12-01)", () => {
 });
 
 describe("filterNavGroups", () => {
-  it("hides every admin group from a plain user", () => {
+  it("shows only user-visible groups to a plain user", () => {
     const visible = filterNavGroups(NAV_GROUPS, "user");
     expect(visible.map((group) => group.labelKey)).toEqual([
       undefined,
       "nav.group.workspace",
       "nav.group.observability",
-      "nav.group.ops",
+      "nav.group.admin",
     ]);
   });
 
@@ -140,14 +141,11 @@ describe("filterNavGroups", () => {
     expect(keys("user")).not.toContain("nav.admin.settings");
   });
 
-  it("gives dba the audit record and database entries inside 运维管理", () => {
+  it("gives dba only the database entry inside 运维管理", () => {
     const opsGroup = filterNavGroups(NAV_GROUPS, "dba").find(
       (group) => group.labelKey === "nav.group.ops",
     );
-    expect(opsGroup?.items.map((item) => item.labelKey)).toEqual([
-      "nav.auditRecords",
-      "nav.admin.datasources",
-    ]);
+    expect(opsGroup?.items.map((item) => item.labelKey)).toEqual(["nav.admin.datasources"]);
   });
 
   it("drops a group entirely when all of its entries are filtered out", () => {
