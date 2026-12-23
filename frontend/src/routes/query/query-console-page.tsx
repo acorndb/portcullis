@@ -222,10 +222,11 @@ export default function QueryConsolePage() {
               ))}
             </NativeSelect>
             <p className="text-muted-foreground text-xs">{t("dbFirst.query.permissionHint")}</p>
-            {schemas.length > 1 && (
+            {database?.compatibility_mode === "postgresql" && schemas.length > 1 && (
               <label className="flex flex-col gap-1">
                 <span className="text-muted-foreground text-xs">{t("dbFirst.query.schema")}</span>
                 <NativeSelect
+                  aria-label={t("dbFirst.query.schema")}
                   value={schema}
                   onChange={(event) => {
                     selectSchema(event.target.value);

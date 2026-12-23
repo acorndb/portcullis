@@ -19,6 +19,10 @@ type mysqlAdapter struct {
 }
 
 const mysqlListSchemasSQL = `SELECT schema_name FROM information_schema.schemata
+ WHERE schema_name = ? AND schema_name NOT IN ('mysql','sys','performance_schema','information_schema')
+ ORDER BY schema_name`
+
+const mysqlListAllSchemasSQL = `SELECT schema_name FROM information_schema.schemata
  WHERE schema_name NOT IN ('mysql','sys','performance_schema','information_schema')
  ORDER BY schema_name`
 
@@ -60,11 +64,16 @@ const mysqlIdentitySQL = `SELECT version(), ifnull(@@server_uuid, ''), @@lower_c
 
 const mysqlIdentityFallbackSQL = `SELECT version(), @@lower_case_table_names`
 
-func listSchemasSQL(engine string) string {
-	if engine == "mysql" {
-		return mysqlListSchemasSQL
+func listSchemasQuery(engine, databaseName string) (string, []any) {
+	if engine != "mysql" {
+		return pgListSchemasSQL, nil
 	}
-	return pgListSchemasSQL
+	// MySQL schemas are databases; a configured database scopes the catalog
+	// query to that one database instead of exposing its sibling databases.
+	if databaseName == "" {
+		return mysqlListAllSchemasSQL, nil
+	}
+	return mysqlListSchemasSQL, []any{databaseName}
 }
 
 func listTablesSQL(engine string) string {

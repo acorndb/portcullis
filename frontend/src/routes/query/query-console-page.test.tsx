@@ -2,11 +2,40 @@ import { render, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import i18next from "@/shared/i18n";
 import QueryConsolePage from "./query-console-page";
 
 const toastError = vi.fn();
+
+const consoleFixtures = vi.hoisted(() => ({
+  databases: [
+    {
+      id: "db-1",
+      name: "demo_shop",
+      engine: "mysql",
+      compatibility_mode: "mysql",
+      database_name: "demo_shop",
+    },
+  ],
+  schemas: [{ name: "demo_shop" }],
+  tableSchemas: [] as string[],
+}));
+
+beforeEach(() => {
+  consoleFixtures.databases = [
+    {
+      id: "db-1",
+      name: "demo_shop",
+      engine: "mysql",
+      compatibility_mode: "mysql",
+      database_name: "demo_shop",
+    },
+  ];
+  consoleFixtures.schemas = [{ name: "demo_shop" }];
+  consoleFixtures.tableSchemas = [];
+  toastError.mockClear();
+});
 
 vi.mock("@/shared/components/shadcn-dashboard/sonner/sonner-08", () => ({
   appToast: {
@@ -84,26 +113,21 @@ const columns = [
 
 vi.mock("@/features/query/use-query-console", () => ({
   useQueryConsoleDatabases: () => ({
-    data: [
-      {
-        id: "db-1",
-        name: "demo_shop",
-        engine: "mysql",
-        compatibility_mode: "mysql",
-        database_name: "demo_shop",
-      },
-    ],
+    data: consoleFixtures.databases,
     isPending: false,
     error: null,
   }),
-  useDatabaseSchemas: () => ({ data: [{ name: "demo_shop" }] }),
-  useDatabaseTables: () => ({
-    data: [
-      { schema_name: "demo_shop", table_name: "products", relation_kind: "table" },
-      { schema_name: "demo_shop", table_name: "orders", relation_kind: "table" },
-    ],
-    error: null,
-  }),
+  useDatabaseSchemas: () => ({ data: consoleFixtures.schemas }),
+  useDatabaseTables: (_databaseId: number, schemaName: string) => {
+    consoleFixtures.tableSchemas.push(schemaName);
+    return {
+      data: [
+        { schema_name: "demo_shop", table_name: "products", relation_kind: "table" },
+        { schema_name: "demo_shop", table_name: "orders", relation_kind: "table" },
+      ],
+      error: null,
+    };
+  },
   useQueryTableDetail: () => ({
     data: {
       schema_name: "demo_shop",
@@ -198,5 +222,50 @@ describe("database-first SQL console editor", () => {
 
     expect(screen.getByRole("button", { name: /products/ })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /orders/ })).not.toBeInTheDocument();
+  });
+
+  it("uses the configured MySQL database without a Schema selector", async () => {
+    consoleFixtures.databases = [
+      {
+        id: "db-1",
+        name: "订单核心库",
+        engine: "mysql",
+        compatibility_mode: "mysql",
+        database_name: "demo_orders",
+      },
+    ];
+    consoleFixtures.schemas = [
+      { name: "demo_growth" },
+      { name: "demo_orders" },
+      { name: "demo_archive" },
+    ];
+    renderConsole();
+    await screen.findByTestId("query-sql-editor");
+
+    expect(
+      screen.queryByRole("combobox", { name: i18next.t("dbFirst.query.schema") }),
+    ).not.toBeInTheDocument();
+    expect(consoleFixtures.tableSchemas).toContain("demo_orders");
+  });
+
+  it("shows the Schema selector for PostgreSQL and defaults to public", async () => {
+    consoleFixtures.databases = [
+      {
+        id: "db-1",
+        name: "报表分析库",
+        engine: "postgresql",
+        compatibility_mode: "postgresql",
+        database_name: "demo_reports",
+      },
+    ];
+    consoleFixtures.schemas = [{ name: "analytics" }, { name: "public" }];
+    renderConsole();
+    await screen.findByTestId("query-sql-editor");
+
+    const schemaSelect = screen.getByRole("combobox", {
+      name: i18next.t("dbFirst.query.schema"),
+    });
+    expect(schemaSelect).toHaveValue("public");
+    expect(consoleFixtures.tableSchemas).toContain("public");
   });
 });

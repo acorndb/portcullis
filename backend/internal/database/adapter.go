@@ -221,9 +221,10 @@ func collectStringRows(rows *sql.Rows) ([]string, [][]string, error) {
 // ---- MetadataReader ----
 
 func (a *baseAdapter) ListSchemas(ctx context.Context, pool *PurposePool) ([]string, error) {
+	query, args := listSchemasQuery(a.engine(), a.ep.DatabaseName)
 	var out []string
 	err := pool.withReadQueryer(ctx, true, func(q queryer) error {
-		rows, err := q.QueryContext(ctx, listSchemasSQL(a.engine()))
+		rows, err := q.QueryContext(ctx, query, args...)
 		if err != nil {
 			return errors.New("database: metadata query failed")
 		}
