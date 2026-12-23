@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import { STATE_DISPLAY_PROJECTION } from "@/api/generated/projections/state-display-projection";
 import { OPERATION_ERROR_PROFILES } from "@/api/generated/projections/operation-error-profiles";
 import { BUSINESS_ERROR_CATALOG, SUCCESS_ERR_CODE } from "@/api/generated/projections/business-error-catalog";
 
@@ -30,18 +29,6 @@ describe("generated contract projections", () => {
       for (const code of profile.err_codes) {
         expect(BUSINESS_ERROR_CATALOG.errors[String(code)]).toBeTruthy();
       }
-    }
-  });
-
-  it("projects every state machine with initial, states and terminal subsets", () => {
-    const machines = Object.entries(STATE_DISPLAY_PROJECTION.machines);
-    expect(machines.length).toBeGreaterThanOrEqual(6);
-    for (const [name, machine] of machines) {
-      expect(machine.states).toContain(machine.initial);
-      for (const terminal of machine.terminal) {
-        expect(machine.states).toContain(terminal);
-      }
-      expect(name.length).toBeGreaterThan(0);
     }
   });
 });

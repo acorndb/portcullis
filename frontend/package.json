@@ -31,7 +31,6 @@
     "check:assets": "node scripts/check-assets.mjs",
     "check:registry": "node scripts/generate-registry-inventory.mjs --check",
     "check:mock-routes": "node scripts/generate-mock-routes.mjs --check",
-    "check:record-fixtures": "node scripts/record-real-fixtures.mjs --self-test",
     "api:generate": "orval --config orval.config.ts && node scripts/generate-projections.mjs && node scripts/generate-contract-manifest.mjs",
     "api:manifest": "node scripts/generate-contract-manifest.mjs",
     "api:breaking": "node scripts/api-breaking.mjs --self-test && node scripts/api-breaking.mjs",
@@ -40,8 +39,6 @@
     "check:storage": "node scripts/scan-browser-storage.mjs",
     "check:ratchets": "node scripts/check-ratchets.mjs && node scripts/check-ratchets.mjs --self-test",
     "test:contract": "vitest run --config vitest.contract.config.ts",
-    "contract:diff": "node scripts/contract-diff.mjs",
-    "record:fixtures": "node scripts/record-real-fixtures.mjs",
     "test:e2e:real": "playwright test --config playwright.real.config.ts"
   },
   "dependencies": {

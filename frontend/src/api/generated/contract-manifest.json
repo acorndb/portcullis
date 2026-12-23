@@ -1,57 +1,36 @@
 {
-  "contract_version": 1,
+  "contract_version": 2,
+  "generation_command": "pnpm api:generate",
   "sources": {
+    "thrift": {
+      "path": "idl/thrift",
+      "sha256": "259e4d9ad91ddcad8e3dfd01b9d50c8b60ffa671074f2f0c63790fc2b44cc654"
+    },
     "openapi": {
-      "path": "api/openapi/portcullis-v4.yaml",
-      "sha256": "d093a5fb3bde5df417746336adc995181c34ed6d35c651a982c93d3dc939c06b"
+      "path": "idl/api/portcullis-v1.yaml",
+      "sha256": "e872638f267dfead6b4b29ee0b185723859766d9f14603d7c71c3500c71f93ad"
     },
     "error_codes": {
-      "path": "api/contracts/error-codes.json",
-      "sha256": "e0c19c9ef2b1a80dc8f0f1f8f75f49524a21de12451f11ec1447d23c6bf33f0e"
+      "path": "idl/contracts/error-codes.json",
+      "sha256": "a01f3bcf7bac7eafe5630629f365127bb2a56f86e4c248e6923072f816ccf607"
     },
     "operation_error_profiles": {
-      "path": "api/contracts/operation-error-profiles.json",
-      "sha256": "e41df40481ce6b14f5211762a3fd4e742b348a6584bd10bc6c47368fab3d65e4"
-    },
-    "state_machines": {
-      "path": "api/contracts/state-machines.json",
-      "sha256": "3ab08561b8dcccaa49c5d2d1133776bb2f2537d1ab3979c513cef917243f81ce"
+      "path": "idl/contracts/operation-error-profiles.json",
+      "sha256": "cbbff914b9cdf091194f237fb65f67bdac0563c6096fc0ea9ae199a4001e81b1"
     }
   },
-  "generator": {
-    "name": "orval",
-    "version": "8.27.0",
-    "version_source": "package.json",
-    "lockfile": "pnpm-lock.yaml",
-    "lockfile_sha256": "2512c906f02047f7c2cb087233c3af3caff9aa357ad87fc72a5af71d80b279d5"
-  },
-  "generation_command": "pnpm api:generate",
   "outputs": {
     "typescript_client": {
-      "path": "src/api/generated/client",
-      "sha256": "dc5ce59040603854f006e05f70719ecb237186b452851682da1260b68e975675"
-    },
-    "zod_runtime_schemas": {
-      "path": "src/api/generated/zod",
-      "sha256": "32b72a82897ae698b7566aad9821c07cf5194173a3dc69adfb00a8f00f04a446"
-    },
-    "msw_mock_handlers": {
-      "path": "src/api/generated/mocks",
-      "sha256": "464757306ec52a8685a313331911d74fb35ff6d07948fca4b6df2afae87ae0f0"
+      "path": "frontend/src/api/generated/client-v1",
+      "sha256": "ff0ddaad42715e1aadf2626f23332b322083c92786bf119adc0b5e091ee8f9b7"
     },
     "business_error_catalog": {
-      "path": "src/api/generated/projections/business-error-catalog.ts",
-      "sha256": "fea69a1a5c3c0d106a8699ed89b2ac24a4cc724f53268bd1242044b58c0fe5ba"
+      "path": "frontend/src/api/generated/projections/business-error-catalog.ts",
+      "sha256": "65bcd490e2c44cf6429e9349fa77a32432085a346139d9ea2d26dbc94f717f6f"
     },
     "operation_error_profiles": {
-      "path": "src/api/generated/projections/operation-error-profiles.ts",
-      "sha256": "1abe249e56f3ec7f50fe28b96adfb6f4b6216786e24e6dfa0a0081b840b97aba"
-    },
-    "state_display_projection": {
-      "path": "src/api/generated/projections/state-display-projection.ts",
-      "sha256": "9fdf65fc9feb33cbf2d1adb0d7dfbdc57e2ff49f31da3bdef7668c1793af3059"
+      "path": "frontend/src/api/generated/projections/operation-error-profiles.ts",
+      "sha256": "3b3b1dd4a40c621f4862cb0b9052e84403ac638229d1d0ae642dd390f1def2a8"
     }
-  },
-  "authorization_policy_generated": false,
-  "generated_at": "2026-11-27T07:20:37.488Z"
+  }
 }
