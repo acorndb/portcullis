@@ -6,7 +6,7 @@
     "home": "Home",
     "group": {
       "workspace": "Workspace",
-      "audit": "Audit",
+      "observability": "Observability & Diagnostics",
       "query": "SQL Console",
       "ops": "Operations",
       "admin": "System",
@@ -19,11 +19,14 @@
     "tickets": "Work Orders",
     "auditRecords": "Audit Log",
     "query": "SQL Console",
-    "diagnostics": "SQL Diagnostics",
-    "monitoringAlerts": "Monitoring & Alerts",
     "pending": "Not implemented yet",
-    "ops": {
+    "observability": {
       "alerts": "Alert Center",
+      "dashboards": "Monitoring Dashboards",
+      "performance": "Performance Monitoring",
+      "diagnostics": "Diagnostics Service"
+    },
+    "ops": {
       "inspections": "Inspections",
       "playbooks": "Playbooks",
       "collection": "Collection"

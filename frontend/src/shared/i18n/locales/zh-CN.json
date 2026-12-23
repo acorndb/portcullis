@@ -6,7 +6,7 @@
     "home": "首页",
     "group": {
       "workspace": "工作台",
-      "audit": "审计",
+      "observability": "观测诊断",
       "query": "查询",
       "ops": "运维管理",
       "admin": "系统管理",
@@ -19,11 +19,14 @@
     "tickets": "工单管理",
     "auditRecords": "审计记录",
     "query": "SQL 查询",
-    "diagnostics": "SQL 诊断",
-    "monitoringAlerts": "监控告警",
     "pending": "暂未实现",
-    "ops": {
+    "observability": {
       "alerts": "告警中心",
+      "dashboards": "监控大盘",
+      "performance": "性能监控",
+      "diagnostics": "诊断服务"
+    },
+    "ops": {
       "inspections": "巡检服务",
       "playbooks": "预案管理",
       "collection": "信息采集"

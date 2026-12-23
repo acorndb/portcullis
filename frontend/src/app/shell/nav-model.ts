@@ -6,6 +6,7 @@ import {
   Database,
   DatabaseBackup,
   FileText,
+  Gauge,
   House,
   Megaphone,
   Radar,
@@ -21,7 +22,7 @@ import {
 /**
  * First-level navigation information architecture, aligned with the
  * database-first prototype (2026-12-01) and the end-state capability map:
- * 首页 / 工作台 (all users) / 审计 / 运维管理 / 备份恢复 (dba) / 审核引擎 /
+ * 首页 / 工作台 / 观测诊断 (all users) / 运维管理 / 备份恢复 (dba) /
  * 系统管理 (admin, bottom).
  *
  * Presentation-layer visibility is NOT an authorization boundary — the backend
@@ -58,21 +59,24 @@ export const NAV_GROUPS: NavGroup[] = [
     labelKey: "nav.group.workspace",
     items: [
       { labelKey: "nav.query", to: "/query", activePrefixes: ["/query/sessions", "/databases"], icon: Terminal, visibility: "all" },
-      // User-facing diagnostics. The page still runs on the admin-only build
-      // until the user-scoped reader lands, so non-admins hit the 403 page.
-      { labelKey: "nav.diagnostics", to: "/diagnostics", icon: Stethoscope, visibility: "all" },
-      { labelKey: "nav.monitoringAlerts", to: "/monitoring", icon: Activity, visibility: "all", disabled: true },
       { labelKey: "nav.tickets", to: "/tickets", activePrefixes: ["/changes", "/approvals"], icon: FileText, visibility: "all" },
     ],
   },
   {
-    labelKey: "nav.group.audit",
-    items: [{ labelKey: "nav.auditRecords", to: "/records", icon: ScrollText, visibility: "all" }],
+    labelKey: "nav.group.observability",
+    items: [
+      { labelKey: "nav.observability.alerts", to: "/observability/alerts", icon: BellRing, visibility: "all", disabled: true },
+      { labelKey: "nav.observability.dashboards", to: "/observability/dashboards", icon: Activity, visibility: "all", disabled: true },
+      { labelKey: "nav.observability.performance", to: "/observability/performance", icon: Gauge, visibility: "all", disabled: true },
+      // The page still runs on the admin-only build until the user-scoped
+      // reader lands, so non-admins hit the 403 page.
+      { labelKey: "nav.observability.diagnostics", to: "/diagnostics", icon: Stethoscope, visibility: "all" },
+    ],
   },
   {
     labelKey: "nav.group.ops",
     items: [
-      { labelKey: "nav.ops.alerts", to: "/admin/ops/alerts", icon: BellRing, visibility: "admin", disabled: true },
+      { labelKey: "nav.auditRecords", to: "/records", icon: ScrollText, visibility: "all" },
       { labelKey: "nav.ops.inspections", to: "/admin/ops/inspections", icon: ClipboardCheck, visibility: "admin", disabled: true },
       { labelKey: "nav.ops.playbooks", to: "/admin/ops/playbooks", icon: BookMarked, visibility: "admin", disabled: true },
       { labelKey: "nav.ops.collection", to: "/admin/ops/collection", icon: Radar, visibility: "admin", disabled: true },
