@@ -71,12 +71,12 @@ function SidebarGroupSection({ group }: { group: NavGroup }) {
   return (
     <SidebarGroup className={topLevel ? "pb-0" : undefined}>
       {topLevel ? null : (
-        <SidebarGroupLabel className="p-0 text-[11px] font-semibold tracking-wide text-sidebar-foreground/60 uppercase">
+        <SidebarGroupLabel className="p-0 tracking-wide uppercase">
           <button
             type="button"
             onClick={toggle}
             aria-expanded={!collapsed}
-            className="hover:text-foreground flex w-full items-center justify-between gap-2 rounded-md px-2 py-1 text-left"
+            className="hover:text-foreground flex h-full w-full items-center justify-between gap-2 rounded-md px-2 text-left"
           >
             <span>{t(group.labelKey ?? "")}</span>
             <ChevronDown
@@ -122,7 +122,7 @@ function SidebarGroupSection({ group }: { group: NavGroup }) {
                       isActive={isNavItemActive(item, pathname)}
                       className={
                         topLevel
-                          ? "h-9 px-2 text-[13px] font-semibold group-data-[collapsible=icon]:size-8! group-data-[collapsible=icon]:p-2! [&_svg]:size-[18px]"
+                          ? "px-2 tracking-wide text-sidebar-foreground/70 uppercase group-data-[collapsible=icon]:size-8! group-data-[collapsible=icon]:p-2! [&_svg]:size-[18px]"
                           : undefined
                       }
                     >
