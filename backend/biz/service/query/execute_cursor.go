@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	databasemodel "github.com/acorndb/portcullis/backend/internal/models/database"
 	"strconv"
 	"strings"
 	"time"
@@ -21,7 +22,6 @@ import (
 	"github.com/acorndb/portcullis/backend/internal/models/review/fingerprint"
 	"github.com/acorndb/portcullis/backend/pkg/hashutil"
 	"github.com/acorndb/portcullis/backend/pkg/ptr"
-	"gorm.io/gorm"
 )
 
 // sealedCursorState is the AEAD-sealed cursor state bound to page continuations.
@@ -58,7 +58,7 @@ func inferColumnTypes(names []string, rows [][]database.QueryValue) []string {
 // query.execution_failed; all three writes run in a single best-effort MySQL transaction).
 func (s *Services) finishWithEvent(ctx context.Context, execID int64, actor Actor,
 	state string, code int, name string, detail ...string) {
-	_ = s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	_ = s.DB.Transaction(ctx, func(tx *query.Tx) error {
 		if ferr := s.finishExecutionTx(ctx, tx, execID, state, code, name); ferr != nil {
 			return ferr
 		}
@@ -73,7 +73,7 @@ func (s *Services) finishWithEvent(ctx context.Context, execID int64, actor Acto
 				return eerr
 			}
 		}
-		return s.Recorder.Audit(ctx, tx, auditInput(actor, "query.execution_failed",
+		return s.Recorder.Audit(ctx, tx.DB(), auditInput(actor, "query.execution_failed",
 			"query_executions", execID, "execute", "failed"))
 	})
 }
@@ -150,22 +150,21 @@ func isTimeout(ctx context.Context, err error) bool {
 
 // loadDatabaseRow loads a datasource row (read-only access to datasource/**).
 func (s *Services) loadDatabaseRow(ctx context.Context, dsID int64) (*databasesvc.DatabaseModel, error) {
-	var ds databasesvc.DatabaseModel
-	if err := s.metadataDB().WithContext(ctx).Where("id = ?", dsID).First(&ds).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
+	ds, err := s.metadataDB().FindDatabase(ctx, dsID)
+	if err != nil {
+		if errors.Is(err, query.ErrNotFound) {
 			return nil, bizerr.QueryDatabaseNotGranted()
 		}
 		return nil, err
 	}
-	return &ds, nil
+	return ds, nil
 }
 
 // refreshCapability lazily refreshes a capability row's state (handling datasource disable/reenable and identity drift).
 func (s *Services) refreshCapability(ctx context.Context, sessionID, dsID int64) (*query.QuerySessionCapabilityModel, error) {
-	var capRow query.QuerySessionCapabilityModel
-	if err := s.DB.WithContext(ctx).Where(
-		"session_id = ? and datasource_id = ?", sessionID, dsID).First(&capRow).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
+	capRow, err := s.DB.FindCapability(ctx, sessionID, dsID)
+	if err != nil {
+		if errors.Is(err, query.ErrNotFound) {
 			return nil, bizerr.QueryDatabaseNotGranted()
 		}
 		return nil, err
@@ -174,20 +173,18 @@ func (s *Services) refreshCapability(ctx context.Context, sessionID, dsID int64)
 		DatabaseID: capRow.DatabaseID, Name: capRow.DatabaseNameSnapshot,
 		IdentityFP: capRow.DatabaseIdentityFP, CanQuery: capRow.CanQuery, CanExport: capRow.CanExport,
 	}
-	state, err := s.resolveCapabilityState(ctx, s.DB, fc)
+	state, err := s.resolveCapabilityState(ctx, fc)
 	if err != nil {
 		return nil, err
 	}
 	if state != capRow.State {
 		next, terr := query.CapabilityTransition(query.CapabilityState(capRow.State), toCapabilityTrigger(state))
 		if terr == nil {
-			_ = s.DB.WithContext(ctx).Exec(
-				`update t_query_session_capabilities set state = ? where session_id = ? and datasource_id = ?`,
-				string(next), sessionID, dsID)
+			_ = s.DB.UpdateCapabilityState(ctx, sessionID, dsID, string(next))
 			capRow.State = string(next)
 		}
 	}
-	return &capRow, nil
+	return capRow, nil
 }
 
 func toCapabilityTrigger(target string) query.CapabilityTrigger {
@@ -248,7 +245,7 @@ func (s *Services) openPoolWithSlot(
 		pool.SetCloseHook(release)
 		return adapter, pool, nil
 	}
-	cred, err := databasesvc.ResolveCredential(ctx, s.metadataDB(), s.Crypter, ds.ID, databasesvc.CredentialResolveOptions{
+	cred, err := databasesvc.ResolveCredential(ctx, databasemodel.NewRepository(s.metadataDB().DB()), s.Crypter, ds.ID, databasesvc.CredentialResolveOptions{
 		Purposes: []string{"query", "review"},
 	})
 	if err != nil {
@@ -258,7 +255,7 @@ func (s *Services) openPoolWithSlot(
 	if cred.Purpose == "review" {
 		tlsPurposes = []string{"review", "query"}
 	}
-	tlsMat, err := databasesvc.ResolveTLSMaterial(ctx, s.metadataDB(), s.Crypter, ds.ID, tlsPurposes...)
+	tlsMat, err := databasesvc.ResolveTLSMaterial(ctx, databasemodel.NewRepository(s.metadataDB().DB()), s.Crypter, ds.ID, tlsPurposes...)
 	if err != nil {
 		return fail(datasourceUnavailable())
 	}
@@ -290,17 +287,15 @@ func (s *Services) loadReadOnlyQueryCredential(
 	datasourceID int64,
 ) (*databasesvc.DatabaseCredentialModel, string, error) {
 	for _, candidate := range []string{"query", "review"} {
-		var cred databasesvc.DatabaseCredentialModel
-		err := s.metadataDB().WithContext(ctx).Where(
-			"database_id = ? and purpose = ? and enabled", datasourceID, candidate).First(&cred).Error
+		cred, err := s.metadataDB().FindReadOnlyCredential(ctx, datasourceID, candidate)
 		if err == nil {
-			return &cred, candidate, nil
+			return cred, candidate, nil
 		}
-		if !errors.Is(err, gorm.ErrRecordNotFound) {
+		if !errors.Is(err, query.ErrNotFound) {
 			return nil, "", err
 		}
 	}
-	return nil, "", gorm.ErrRecordNotFound
+	return nil, "", query.ErrNotFound
 }
 
 func (s *Services) openQueryCredential(cred *databasesvc.DatabaseCredentialModel) (*queryCredentialPayload, error) {
@@ -353,7 +348,7 @@ func (s *Services) insertExecution(ctx context.Context, session *query.QuerySess
 	fpHMAC = res.CanonicalFingerprintHMAC
 	timeout := in.TimeoutMS
 	if timeout == 0 {
-		timeout = s.loadQuerySettings(ctx, s.DB).DefaultTimeoutMS
+		timeout = s.loadQuerySettings(ctx).DefaultTimeoutMS
 	}
 	row := &query.QueryExecutionModel{
 		SessionID: session.ID, UserIDSnapshot: session.UserIDSnapshot,
@@ -363,7 +358,7 @@ func (s *Services) insertExecution(ctx context.Context, session *query.QuerySess
 		SQLHMAC: sqlHMAC, FingerprintHMAC: fpHMAC,
 		State: "running", TimeoutMS: timeout, CreatedAt: s.now(),
 	}
-	if err := s.DB.WithContext(ctx).Create(row).Error; err != nil {
+	if err := s.DB.CreateExecution(ctx, row); err != nil {
 		return 0, err
 	}
 	return row.ID, nil
@@ -371,7 +366,7 @@ func (s *Services) insertExecution(ctx context.Context, session *query.QuerySess
 
 // insertCursorRowTx inserts the cursor metadata row within the given connection/transaction (AEAD state;
 // stores only the token hash; M4: shares the same transaction as the terminal execution state).
-func (s *Services) insertCursorRowTx(ctx context.Context, db *gorm.DB, token string, state *sealedCursorState, now time.Time) (int64, error) {
+func (s *Services) insertCursorRowTx(ctx context.Context, tx *query.Tx, token string, state *sealedCursorState, now time.Time) (int64, error) {
 	stateJSON, err := json.Marshal(state)
 	if err != nil {
 		return 0, err
@@ -390,18 +385,17 @@ func (s *Services) insertCursorRowTx(ctx context.Context, db *gorm.DB, token str
 		NextPageNumber: 2, CreatedAt: now,
 		ExpiresAt: now.Add(s.cursorIdle), AbsoluteExpiresAt: now.Add(absoluteCursorLifetime),
 	}
-	if err := db.WithContext(ctx).Create(row).Error; err != nil {
+	if err := tx.CreateCursor(ctx, row); err != nil {
 		return 0, err
 	}
 	return row.ID, nil
 }
 
 // finishExecutionTx updates the execution row to its terminal state within a transaction.
-func (s *Services) finishExecutionTx(ctx context.Context, tx *gorm.DB, execID int64, state string, code int, name string) error {
+func (s *Services) finishExecutionTx(ctx context.Context, tx *query.Tx, execID int64, state string, code int, name string) error {
 	now := s.now()
 	elapsed := 0
-	var row query.QueryExecutionModel
-	if err := tx.WithContext(ctx).Where("id = ?", execID).First(&row).Error; err == nil {
+	if row, err := tx.FindExecution(ctx, execID); err == nil {
 		elapsed = int(now.Sub(row.CreatedAt).Milliseconds())
 		if elapsed < 0 {
 			elapsed = 0
@@ -413,10 +407,7 @@ func (s *Services) finishExecutionTx(ctx context.Context, tx *gorm.DB, execID in
 		c, n := code, name
 		codePtr, namePtr = &c, &n
 	}
-	return tx.WithContext(ctx).Exec(`
-		update t_query_executions set state = ?, elapsed_ms = ?, finished_at = ?,
-		    business_err_code = ?, failure_name = ?
-		where id = ? and state = 'running'`, state, elapsed, now, codePtr, namePtr, execID).Error
+	return tx.UpdateExecutionTerminal(ctx, execID, state, elapsed, now, codePtr, namePtr)
 }
 
 // detachEntry detaches a live cursor entry (H4 revocation/relinquish semantics: do not forcibly cancel
@@ -434,8 +425,7 @@ func (s *Services) expireCursorRow(ctx context.Context, cursorID int64) {
 	if s.DB == nil || cursorID == 0 {
 		return
 	}
-	_ = s.DB.WithContext(ctx).Exec(
-		`update t_query_cursors set consumed_at = ? where id = ? and consumed_at is null`, s.now(), cursorID)
+	_ = s.DB.MarkCursorConsumed(ctx, cursorID, s.now())
 }
 
 func newCursorToken() (string, error) {
@@ -613,10 +603,7 @@ func (s *Services) SweepCursors(ctx context.Context) {
 		s.expireCursorRow(ctx, e.rowID)
 	}
 	if s.DB != nil {
-		_ = s.DB.WithContext(ctx).Exec(`
-			update t_query_cursors set consumed_at = ?
-			where consumed_at is null and owner_instance_id = ? and expires_at < ?`,
-			now, s.instance, now)
+		_ = s.DB.SweepExpiredCursorRows(ctx, s.instance, now)
 	}
 }
 

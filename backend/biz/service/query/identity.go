@@ -10,12 +10,11 @@ import (
 	"errors"
 	"fmt"
 
-	"gorm.io/gorm"
-
 	databasesvc "github.com/acorndb/portcullis/backend/biz/service/database"
 	"github.com/acorndb/portcullis/backend/internal/addrguard"
 	"github.com/acorndb/portcullis/backend/internal/crypto"
 	"github.com/acorndb/portcullis/backend/internal/database"
+	"github.com/acorndb/portcullis/backend/internal/models/query"
 	"github.com/acorndb/portcullis/backend/pkg/ptr"
 )
 
@@ -53,17 +52,15 @@ func (s *Services) bootstrapSingleDatabaseIdentity(ctx context.Context, ds *data
 		return
 	}
 	var tlsMat *database.TLSMaterial
-	var tlsRow databasesvc.DatabaseTLSMaterialModel
-	tlsErr := s.metadataDB().WithContext(ctx).Where(
-		"database_id = ? and purpose = ?", ds.ID, credRow.Purpose).First(&tlsRow).Error
+	tlsRow, tlsErr := s.metadataDB().FindTLSMaterial(ctx, ds.ID, credRow.Purpose)
 	if tlsErr == nil {
-		mat, merr := s.openQueryTLS(&tlsRow)
+		mat, merr := s.openQueryTLS(tlsRow)
 		if merr != nil {
 			// Fail closed: present but unreadable TLS material must never downgrade to plaintext.
 			return
 		}
 		tlsMat = mat
-	} else if !errors.Is(tlsErr, gorm.ErrRecordNotFound) {
+	} else if !errors.Is(tlsErr, query.ErrNotFound) {
 		return
 	}
 
@@ -104,19 +101,14 @@ func (s *Services) bootstrapSingleDatabaseIdentity(ctx context.Context, ds *data
 	if capErr != nil {
 		return
 	}
-	updates := map[string]any{
-		"identity_fingerprint": fp,
-		"updated_at":           s.now(),
-	}
-	if metaBytes, merr := json.Marshal(map[string]string{
+	var metaBytes []byte
+	if b, merr := json.Marshal(map[string]string{
 		"detected_version":  identity.ServerVersion,
 		"capability_target": target,
 	}); merr == nil {
-		updates["metadata"] = metaBytes
+		metaBytes = b
 	}
-	_ = s.metadataDB().WithContext(ctx).Model(&databasesvc.DatabaseModel{}).
-		Where("id = ? and enabled = true and (identity_fingerprint is null or identity_fingerprint = '')", ds.ID).
-		Updates(updates).Error
+	_ = s.metadataDB().SetDatabaseIdentityIfEmpty(ctx, ds.ID, fp, s.now(), metaBytes)
 }
 
 // loadBootstrapCredential picks the credential the probe should use, preferring
@@ -130,15 +122,13 @@ func (s *Services) loadBootstrapCredential(ctx context.Context, ds *databasesvc.
 		purposes = append(purposes, "review")
 	}
 	for _, purpose := range purposes {
-		var cred databasesvc.DatabaseCredentialModel
-		err := s.metadataDB().WithContext(ctx).Where(
-			"database_id = ? and purpose = ? and enabled = true", ds.ID, purpose).First(&cred).Error
+		cred, err := s.metadataDB().FindEnabledCredential(ctx, ds.ID, purpose)
 		if err == nil {
-			return &cred, nil
+			return cred, nil
 		}
-		if !errors.Is(err, gorm.ErrRecordNotFound) {
+		if !errors.Is(err, query.ErrNotFound) {
 			return nil, err
 		}
 	}
-	return nil, gorm.ErrRecordNotFound
+	return nil, query.ErrNotFound
 }

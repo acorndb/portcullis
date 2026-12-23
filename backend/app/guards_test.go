@@ -24,6 +24,7 @@ import (
 	settingsapi "github.com/acorndb/portcullis/backend/biz/handler/settings"
 	datasourcesvc "github.com/acorndb/portcullis/backend/biz/service/database"
 	"github.com/acorndb/portcullis/backend/biz/service/identity"
+	identitymodel "github.com/acorndb/portcullis/backend/internal/models/identity"
 	session "github.com/acorndb/portcullis/backend/internal/session"
 	"go.uber.org/zap"
 	gormmysql "gorm.io/driver/mysql"
@@ -92,7 +93,7 @@ func newGuardTestSessionStore(t *testing.T) *identity.SessionStore {
 	if err != nil {
 		t.Fatal(err)
 	}
-	store, err := identity.NewSessionStore(gdb, time.Hour)
+	store, err := identity.NewSessionStore(identitymodel.NewRepository(gdb), time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -17,24 +17,22 @@ import (
 
 	databasesvc "github.com/acorndb/portcullis/backend/biz/service/database"
 	"github.com/google/uuid"
-	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 )
 
 // NewServices constructs the application services for the SQL performance diagnostics diagnostics.
 func NewServices(
-	db *gorm.DB,
+	repo *diagnostics.Repository,
 	crypter *crypto.Crypter,
 	audit *auditlog.Recorder,
 ) (*Services, error) {
-	if db == nil || crypter == nil {
+	if repo == nil || crypter == nil {
 		return nil, errors.New("diagnostics: nil db or crypter dependency")
 	}
 	return &Services{
-		DB:        db,
+		repo:      repo,
 		Crypter:   crypter,
 		Audit:     audit,
-		Collector: NewLiveStatsCollectorBackend(db, crypter),
+		Collector: NewLiveStatsCollectorBackend(repo, crypter),
 		HolderID:  "diag-" + uuid.NewString()[:8],
 	}, nil
 }
@@ -50,20 +48,20 @@ func StaggerOffsetSeconds(datasourceID int64, intervalSeconds int) int {
 }
 
 // NewLiveStatsCollectorBackend constructs a live read-only database statistics collector.
-func NewLiveStatsCollectorBackend(db *gorm.DB, crypter *crypto.Crypter) *LiveStatsCollectorBackend {
+func NewLiveStatsCollectorBackend(repo *diagnostics.Repository, crypter *crypto.Crypter) *LiveStatsCollectorBackend {
 	return &LiveStatsCollectorBackend{
-		DB:         db,
-		MetadataDB: db,
-		Crypter:    crypter,
-		pools:      make(map[int64]*sharedReadPoolEntry),
+		repo:         repo,
+		metadataRepo: repo,
+		Crypter:      crypter,
+		pools:        make(map[int64]*sharedReadPoolEntry),
 	}
 }
 
-func (b *LiveStatsCollectorBackend) metadataDB() *gorm.DB {
-	if b.MetadataDB != nil {
-		return b.MetadataDB
+func (b *LiveStatsCollectorBackend) metadataRepository() *diagnostics.Repository {
+	if b.metadataRepo != nil {
+		return b.metadataRepo
 	}
-	return b.DB
+	return b.repo
 }
 
 func closeSharedReadPoolEntry(entry *sharedReadPoolEntry) {
@@ -207,7 +205,7 @@ func (b *LiveStatsCollectorBackend) openAndCacheReadPool(ctx context.Context, ds
 
 // openReadOnlyCredential loads only query or review read-only credentials and never falls back to execution credentials (D2/P101).
 func (b *LiveStatsCollectorBackend) openReadOnlyCredential(ctx context.Context, datasourceID int64) (database.Credential, database.Purpose, error) {
-	res, err := databasesvc.ResolveCredential(ctx, b.metadataDB(), b.Crypter, datasourceID, databasesvc.CredentialResolveOptions{
+	res, err := databasesvc.ResolveCredential(ctx, b.metadataRepository().DatabaseRepository(), b.Crypter, datasourceID, databasesvc.CredentialResolveOptions{
 		Purposes:       []string{string(database.PurposeQuery), string(database.PurposeReview)},
 		SkipUnreadable: true,
 	})
@@ -222,7 +220,7 @@ func (b *LiveStatsCollectorBackend) openReadOnlyCredential(ctx context.Context, 
 }
 
 func (b *LiveStatsCollectorBackend) openTLSMaterial(ctx context.Context, datasourceID int64) (*database.TLSMaterial, error) {
-	return databasesvc.ResolveTLSMaterial(ctx, b.metadataDB(), b.Crypter, datasourceID)
+	return databasesvc.ResolveTLSMaterial(ctx, b.metadataRepository().DatabaseRepository(), b.Crypter, datasourceID)
 }
 
 func (b *LiveStatsCollectorBackend) Probe(ctx context.Context, ds DatabaseRow) (*database.StatsProbeResult, error) {
@@ -287,28 +285,23 @@ func (b *LiveStatsCollectorBackend) ListIndexes(ctx context.Context, ds Database
 // ---- Configuration & Database Listing ----
 
 func (s *Services) loadDatabaseRow(ctx context.Context, datasourceID int64) (*DatabaseRow, error) {
-	var ds DatabaseRow
-	err := s.metadataDB().WithContext(ctx).Raw(`
-		select id as id, name, engine, compatibility_mode, deployment_kind,
-		       host, port, database_name, identity_fingerprint as server_identity_fingerprint, enabled
-		from t_databases where id = ?`, datasourceID).Scan(&ds).Error
-	if err != nil || ds.ID == 0 {
+	ds, err := s.metadataRepository().LoadDatabaseRow(ctx, datasourceID)
+	if err != nil || ds == nil || ds.ID == 0 {
 		return nil, bizerr.NotFound()
 	}
-	return &ds, nil
+	return ds, nil
 }
 
 func (s *Services) ensureDiagnosticsConfigRow(ctx context.Context, datasourceID int64) (*diagnostics.DatabaseDiagnosticsConfigModel, error) {
-	var cfg diagnostics.DatabaseDiagnosticsConfigModel
-	err := s.DB.WithContext(ctx).Where("datasource_id = ?", datasourceID).First(&cfg).Error
+	cfg, err := s.repo.LoadConfigByDatabase(ctx, datasourceID)
 	if err == nil {
-		return &cfg, nil
+		return cfg, nil
 	}
-	if !errors.Is(err, gorm.ErrRecordNotFound) {
+	if !diagnostics.IsNotFound(err) {
 		return nil, err
 	}
 	now := time.Now().UTC()
-	cfg = diagnostics.DatabaseDiagnosticsConfigModel{
+	newCfg := diagnostics.DatabaseDiagnosticsConfigModel{
 		DatabaseID:               datasourceID,
 		Enabled:                  false,
 		IntervalSeconds:          diagnostics.DefaultIntervalSeconds,
@@ -321,16 +314,14 @@ func (s *Services) ensureDiagnosticsConfigRow(ctx context.Context, datasourceID 
 		CreatedAt:                now,
 		UpdatedAt:                now,
 	}
-	if err := s.DB.WithContext(ctx).Clauses(clause.OnConflict{
-		Columns:   []clause.Column{{Name: "datasource_id"}},
-		DoNothing: true,
-	}).Create(&cfg).Error; err != nil {
+	if err := s.repo.CreateConfigIfAbsent(ctx, &newCfg); err != nil {
 		return nil, err
 	}
-	if err := s.DB.WithContext(ctx).Where("datasource_id = ?", datasourceID).First(&cfg).Error; err != nil {
+	cfg, err = s.repo.LoadConfigByDatabase(ctx, datasourceID)
+	if err != nil {
 		return nil, err
 	}
-	return &cfg, nil
+	return cfg, nil
 }
 
 func toConfigView(cfg *diagnostics.DatabaseDiagnosticsConfigModel) *diagnostics.DatabaseDiagnosticsConfigView {
@@ -408,10 +399,8 @@ func (s *Services) UpdateConfig(
 
 	if in.Enabled {
 		// Verify that the datasource has an enabled read-only credential (query or review).
-		var roCount int64
-		if err := s.metadataDB().WithContext(ctx).Table("t_database_credentials").
-			Where("database_id = ? and purpose in ('query', 'review') and enabled = true", datasourceID).
-			Count(&roCount).Error; err != nil {
+		roCount, err := s.metadataRepository().CountReadOnlyCredentials(ctx, datasourceID)
+		if err != nil {
 			return nil, err
 		}
 		if roCount == 0 {
@@ -435,29 +424,26 @@ func (s *Services) UpdateConfig(
 		pausedReason = nil
 	}
 
-	updates := map[string]any{
-		"enabled":                    in.Enabled,
-		"interval_seconds":           in.IntervalSeconds,
-		"effective_interval_seconds": effectiveInterval,
-		"top_n":                      in.TopN,
-		"state":                      newState,
-		"last_probe_state":           probeState,
-		"last_probe_at":              probeAt,
-		"consecutive_failures":       consecutiveFailures,
-		"paused_reason":              pausedReason,
-		"version":                    gorm.Expr("version + 1"),
-		"updated_at":                 now,
+	updated, err := s.repo.UpdateConfig(ctx, cfg.ID, cfg.Version, diagnostics.ConfigUpdate{
+		Enabled:                  in.Enabled,
+		IntervalSeconds:          in.IntervalSeconds,
+		EffectiveIntervalSeconds: effectiveInterval,
+		TopN:                     in.TopN,
+		State:                    newState,
+		LastProbeState:           probeState,
+		LastProbeAt:              probeAt,
+		ConsecutiveFailures:      consecutiveFailures,
+		PausedReason:             pausedReason,
+		UpdatedAt:                now,
+	})
+	if err != nil {
+		return nil, err
 	}
-	res := s.DB.WithContext(ctx).Model(&diagnostics.DatabaseDiagnosticsConfigModel{}).
-		Where("id = ? and version = ?", cfg.ID, cfg.Version).
-		Updates(updates)
-	if res.Error != nil {
-		return nil, res.Error
-	}
-	if res.RowsAffected == 0 {
+	if !updated {
 		return nil, bizerr.VersionConflict()
 	}
-	if err := s.DB.WithContext(ctx).Where("id = ?", cfg.ID).First(cfg).Error; err != nil {
+	cfg, err = s.repo.LoadConfigByID(ctx, cfg.ID)
+	if err != nil {
 		return nil, err
 	}
 	if s.Audit != nil {

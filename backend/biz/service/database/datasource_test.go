@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"database/sql/driver"
 	"errors"
+	databasemodel "github.com/acorndb/portcullis/backend/internal/models/database"
 	"io"
 	"strings"
 	"testing"
@@ -279,7 +280,7 @@ func TestTestAndCapabilitiesFinishesAsyncTaskFailedOnEarlyError(t *testing.T) {
 		t.Fatalf("gorm open: %v", err)
 	}
 
-	svc := &Service{db: db}
+	svc := &Service{repo: databasemodel.NewRepository(db)}
 	_, task, err := svc.TestAndCapabilities(context.Background(), 123, "review")
 	if !errors.Is(err, queryBoom) {
 		t.Fatalf("expected original query error, got %v", err)
@@ -305,7 +306,7 @@ func TestTestAndCapabilitiesReturnsErrQueueFullBeforeProbeRateLimit(t *testing.T
 		t.Fatalf("gorm open: %v", err)
 	}
 
-	svc := &Service{db: db}
+	svc := &Service{repo: databasemodel.NewRepository(db)}
 	dsID := int64(456)
 	_, task, err := svc.TestAndCapabilities(context.Background(), dsID, "review")
 	if !errors.Is(err, tasks.ErrQueueFull) {

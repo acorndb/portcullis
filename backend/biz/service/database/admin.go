@@ -1,5 +1,4 @@
-// service.go datasource application service: CRUD, per-Purpose credential replacement, connection test tasks,
-// capability resolution, identity fingerprinting, and reference-protected deletion (02-datasource-management-prd).
+// admin.go holds admin datasource writes, listing filters, connection probes and task reads.
 package database
 
 import (
@@ -12,11 +11,10 @@ import (
 	"github.com/acorndb/portcullis/backend/internal/authorization/auditlog"
 	"github.com/acorndb/portcullis/backend/internal/crypto"
 	bizerr "github.com/acorndb/portcullis/backend/internal/errors"
+	databasemodel "github.com/acorndb/portcullis/backend/internal/models/database"
 	"github.com/acorndb/portcullis/backend/internal/tasks"
 	"github.com/acorndb/portcullis/backend/pkg/dbtx"
 	"github.com/acorndb/portcullis/backend/pkg/ptr"
-	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 )
 
 // AdminView is the API response view; credential_status expresses only Presence and never contains secrets.
@@ -98,46 +96,18 @@ type ActorRef struct {
 	Username string
 }
 
+// ListFilters holds per-column filters for the admin datasource list (RCP-20261105-ADMIN-LIST-FIELD-FILTERS).
+// Zero values mean the filter was omitted; all active filters narrow results via AND and compose with q.
+type ListFilters = databasemodel.ListFilters
+
 // Service is the datasource application service.
 type Service struct {
-	db       *gorm.DB
+	repo     *databasemodel.Repo
 	factory  *Factory
 	crypter  *crypto.Crypter
 	audit    *auditlog.Recorder
 	probeMu  sync.Map // datasource_id -> last probe time (connection test rate limiting)
 	lastCaps sync.Map // datasource_id -> cachedCapabilities from the latest successful probe
-	// taskDB keeps the async connection-test task queue on its current store
-	// until the tasks domain migrates. Nil falls back to db.
-	taskDB *gorm.DB
-}
-
-// SetTaskDB points the async task queue at its store. Must be called before serving.
-func (s *Service) SetTaskDB(db *gorm.DB) { s.taskDB = db }
-
-func (s *Service) taskDBOrDefault() *gorm.DB {
-	if s.taskDB != nil {
-		return s.taskDB
-	}
-	return s.db
-}
-
-// taskTable returns the physical async-task table in the MySQL metadata store.
-func (s *Service) taskTable() string { return "t_async_tasks" }
-
-// checkPendingTaskCapacity enforces the shared queue bound on the task store.
-func (s *Service) checkPendingTaskCapacity(ctx context.Context) error {
-	limit := tasks.PendingMaximum()
-	var count int64
-	if err := s.taskDBOrDefault().WithContext(ctx).Raw(
-		`select count(*) from (select 1 from `+s.taskTable()+
-			` where state in ('queued', 'running') limit ?) pending`, limit,
-	).Scan(&count).Error; err != nil {
-		return err
-	}
-	if count >= limit {
-		return tasks.ErrQueueFull
-	}
-	return nil
 }
 
 type cachedCapabilities struct {
@@ -167,8 +137,16 @@ func validateWrite(in *WriteInput) error {
 	if len(in.Credentials) < 1 || len(in.Credentials) > 3 {
 		return bizerr.ErrValidationFailed
 	}
+	if err := validateCredentialInputs(in.Credentials); err != nil {
+		return err
+	}
+	return validateTLS(in.TLS.Value)
+}
+
+// validateCredentialInputs validates unique purposes and mutually exclusive credential edit modes.
+func validateCredentialInputs(credentials []CredentialInput) error {
 	seen := map[string]bool{}
-	for _, c := range in.Credentials {
+	for _, c := range credentials {
 		if c.Purpose != "review" && c.Purpose != "query" && c.Purpose != "execution" {
 			return bizerr.ErrValidationFailed
 		}
@@ -203,7 +181,7 @@ func validateWrite(in *WriteInput) error {
 			return bizerr.ErrValidationFailed
 		}
 	}
-	return validateTLS(in.TLS.Value)
+	return nil
 }
 
 // Replace performs a full replacement of a datasource definition (optimistic lock).
@@ -219,40 +197,39 @@ func (s *Service) Replace(ctx context.Context, actor ActorRef, id int64, expectV
 	if err := s.validateTargetEndpoint(ctx, in.Host, in.Port, ptr.Deref(in.DatabaseName)); err != nil {
 		return nil, err
 	}
-	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var row DatabaseModel
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
-			Where("id = ?", id).First(&row).Error; err != nil {
-			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return bizerr.ErrNotFound
-			}
+	err := s.repo.Transaction(ctx, func(tx *databasemodel.Tx) error {
+		row, err := tx.LockDatabase(ctx, id)
+		if err != nil {
 			return err
 		}
 		if row.Version != expectVersion {
 			return bizerr.ErrVersionConflict
 		}
 		if row.Enabled && !in.Enabled {
-			if err := assertNoRunningTasks(ctx, tx, id); err != nil {
+			count, err := tx.CountRunningWorkOrders(ctx, id, runningTaskStates)
+			if err != nil {
 				return err
 			}
-		}
-		updates := map[string]any{
-			"name": in.Name, "engine": in.Engine,
-			"compatibility_mode": in.CompatibilityMode, "deployment_kind": in.DeploymentKind,
-			"host": in.Host, "port": in.Port, "database_name": in.DatabaseName,
-			"version_constraint": resolveReplaceVersionConstraint(in, row.VersionConstraint), "enabled": in.Enabled,
-			"test_purpose": testPurposeOrDefault(in),
-			"version":      gorm.Expr("version + 1"), "updated_at": time.Now().UTC(),
+			if count > 0 {
+				return errDatabaseBusy{Count: count}
+			}
 		}
 		// Endpoint-family change -> clear frozen identity (SEC-0026: fingerprint material covers
 		// engine/host/port, and compatibility_mode determines the wire protocol family so it is treated
 		// as an endpoint change as well). Once cleared, TestConnection is the sole path to rebuild the fingerprint.
-		if row.Engine != in.Engine || row.CompatibilityMode != in.CompatibilityMode ||
-			row.Host != in.Host || row.Port != in.Port {
-			updates["identity_fingerprint"] = nil
-			updates["metadata"] = []byte("{}")
+		clearIdentity := row.Engine != in.Engine || row.CompatibilityMode != in.CompatibilityMode ||
+			row.Host != in.Host || row.Port != in.Port
+		update := databasemodel.DatabaseUpdate{
+			Name: in.Name, Engine: in.Engine,
+			CompatibilityMode: in.CompatibilityMode, DeploymentKind: in.DeploymentKind,
+			Host: in.Host, Port: in.Port, DatabaseName: in.DatabaseName,
+			VersionConstraint: resolveReplaceVersionConstraint(in, ptr.Deref(row.VersionConstraint)),
+			Enabled:           in.Enabled,
+			TestPurpose:       testPurposeOrDefault(in),
+			ClearIdentity:     clearIdentity,
+			Now:               time.Now().UTC(),
 		}
-		if err := tx.Model(&DatabaseModel{}).Where("id = ?", id).Updates(updates).Error; err != nil {
+		if err := tx.UpdateDatabase(ctx, id, update); err != nil {
 			if dbtx.IsUniqueViolation(err) {
 				return bizerr.ErrAlreadyExists
 			}
@@ -286,23 +263,6 @@ var runningTaskStates = []string{"created", "preflight", "running", "cancelling"
 
 type errDatabaseBusy struct{ Count int64 }
 
-// ListFilters holds per-column filters for the admin datasource list (RCP-20261105-ADMIN-LIST-FIELD-FILTERS).
-// Zero values mean the filter was omitted; all active filters narrow results via AND and compose with q.
-type ListFilters struct {
-	Engine            string // mysql|postgresql|tidb|oceanbase|polardb
-	CompatibilityMode string // mysql|postgresql
-	CredentialMode    string // read_write = has enabled execution credential; read_only = none
-	Referenced        *bool  // true = referenced by >= 1 flow stage; false = unreferenced
-}
-
-// credentialExecutionExists returns the EXISTS subquery fragment for read_write filtering:
-// checks only existence of an enabled execution credential without ever reading secret material.
-const credentialExecutionExists = `exists (select 1 from t_database_credentials dc
- where dc.database_id = t_databases.id and dc.enabled = true and dc.purpose = 'execution')`
-
-// workOrderReferenceExists returns the EXISTS subquery fragment for referenced filtering.
-const workOrderReferenceExists = `exists (select 1 from t_work_orders wo where wo.primary_database_id = t_databases.id)`
-
 // CapabilitiesView maps to OpenAPI DatabaseCapabilities.
 type CapabilitiesView struct {
 	DatabaseID          int64           `json:"datasource_id"`
@@ -310,6 +270,19 @@ type CapabilitiesView struct {
 	IdentityFingerprint string          `json:"identity_fingerprint"`
 	Capabilities        map[string]bool `json:"capabilities"`
 	CheckedAt           time.Time       `json:"checked_at"`
+}
+
+// checkPendingTaskCapacity enforces the shared queue bound on the task store.
+func (s *Service) checkPendingTaskCapacity(ctx context.Context) error {
+	limit := tasks.PendingMaximum()
+	count, err := s.repo.CountPendingTasks(ctx, limit)
+	if err != nil {
+		return err
+	}
+	if count >= limit {
+		return tasks.ErrQueueFull
+	}
+	return nil
 }
 
 // TestAndCapabilities executes a connection probe, resolves the capability matrix, and persists the identity fingerprint.
@@ -338,7 +311,7 @@ func (s *Service) TestAndCapabilities(ctx context.Context, id int64, purpose str
 		NextAttemptAt: now, InputVersion: 1,
 		CreatedAt: now, UpdatedAt: now,
 	}
-	if err := s.taskDBOrDefault().WithContext(ctx).Table(s.taskTable()).Create(&task).Error; err != nil {
+	if err := s.repo.CreateTask(ctx, &task); err != nil {
 		return nil, nil, err
 	}
 	finished := false
@@ -352,13 +325,7 @@ func (s *Service) TestAndCapabilities(ctx context.Context, id int64, purpose str
 		task.FinishedAt = &now
 		task.UpdatedAt = now
 		task.ProgressCompleted = 1
-		_ = s.taskDBOrDefault().WithContext(context.WithoutCancel(ctx)).Table(s.taskTable()).
-			Where("id = ?", task.ID).
-			Updates(map[string]any{
-				"state": state, "business_err_code": code, "failure_name": failure,
-				"result_ref": resultRef, "finished_at": now, "updated_at": now,
-				"progress_completed": 1,
-			}).Error
+		_ = s.repo.FinishTask(context.WithoutCancel(ctx), task.ID, state, code, failure, resultRef, now)
 	}
 	defer func() {
 		if !finished {
@@ -366,60 +333,29 @@ func (s *Service) TestAndCapabilities(ctx context.Context, id int64, purpose str
 		}
 	}()
 
-	var ds DatabaseModel
-	if err := s.db.WithContext(ctx).Where("id = ?", id).First(&ds).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
+	ds, err := s.repo.Get(ctx, id)
+	if err != nil {
+		if errors.Is(err, bizerr.ErrNotFound) {
 			finish("failed", int32Ptr(1002), ptr.NonZero("resource_not_found"), nil)
 			return nil, &task, bizerr.ErrNotFound
 		}
 		return nil, &task, err
 	}
-	var cred DatabaseCredentialModel
-	probePurposes := []string{purpose}
-	if purpose == "review" {
-		probePurposes = append(probePurposes, "query")
-	} else if purpose == "query" {
-		probePurposes = append(probePurposes, "review")
-	}
-	resolvedPurpose := ""
-	var credErr error
-	for _, candidate := range probePurposes {
-		credErr = s.db.WithContext(ctx).
-			Where("database_id = ? and purpose = ? and enabled = true", id, candidate).
-			First(&cred).Error
-		if credErr == nil {
-			resolvedPurpose = candidate
-			break
-		}
-		if !errors.Is(credErr, gorm.ErrRecordNotFound) {
-			break
-		}
-	}
-	if resolvedPurpose == "" {
+	cred, resolvedPurpose, err := s.resolveProbeCredential(ctx, id, purpose)
+	if err != nil {
 		finish("failed", int32Ptr(3010), ptr.NonZero("credential_missing"), nil)
 		// §18.76 supplement (owner ruling: datasource connection test surfaces diagnostic detail along the same path as Provider rejection reasons):
 		// failure sentinel carries operator-readable Detail, which errmap attaches to meta.detail for inline display.
 		return nil, &task, fmt.Errorf("%w: purpose %s", ErrCredentialMissing, purpose)
 	}
-	var tlsMat DatabaseTLSMaterialModel
-	tlsPurposes := []string{resolvedPurpose}
-	if resolvedPurpose != purpose {
-		tlsPurposes = append(tlsPurposes, purpose)
-	}
-	for _, tlsPurpose := range tlsPurposes {
-		if err := s.db.WithContext(ctx).
-			Where("database_id = ? and purpose = ?", id, tlsPurpose).
-			First(&tlsMat).Error; err == nil {
-			break
-		}
-	}
+	tlsMat := s.resolveProbeTLSMaterial(ctx, id, resolvedPurpose, purpose)
 
-	probe, probeErr := s.factory.Probe(ctx, &ds, &cred, &tlsMat)
+	probe, probeErr := s.factory.Probe(ctx, ds, cred, &tlsMat)
 	if probeErr != nil {
 		finish("failed", int32Ptr(3010), ptr.NonZero("connection_failed"), nil)
 		return nil, &task, fmt.Errorf("%w: %v", ErrConnectionFailed{}, probeErr)
 	}
-	fingerprint, err := s.factory.IdentityFingerprint(&ds, probe.InstanceMarker)
+	fingerprint, err := s.factory.IdentityFingerprint(ds, probe.InstanceMarker)
 	if err != nil {
 		finish("failed", int32Ptr(3010), ptr.NonZero("fingerprint_failed"), nil)
 		return nil, &task, err
@@ -438,13 +374,7 @@ func (s *Service) TestAndCapabilities(ctx context.Context, id int64, purpose str
 	if err != nil {
 		return nil, &task, err
 	}
-	if err := s.db.WithContext(ctx).Model(&DatabaseModel{}).
-		Where("id = ?", id).
-		Updates(map[string]any{
-			"identity_fingerprint": fingerprint,
-			"metadata":             metadataBytes,
-			"updated_at":           time.Now().UTC(),
-		}).Error; err != nil {
+	if err := s.repo.UpdateDatabaseFingerprint(ctx, id, fingerprint, metadataBytes, time.Now().UTC()); err != nil {
 		return nil, &task, err
 	}
 	resultRef := string(resultRefBytes)
@@ -460,6 +390,41 @@ func (s *Service) TestAndCapabilities(ctx context.Context, id int64, purpose str
 		cachedAt: time.Now(),
 	})
 	return &view, &task, nil
+}
+
+// resolveProbeCredential loads the first enabled credential matching the probe purpose priority.
+func (s *Service) resolveProbeCredential(ctx context.Context, id int64, purpose string) (*DatabaseCredentialModel, string, error) {
+	probePurposes := []string{purpose}
+	if purpose == "review" {
+		probePurposes = append(probePurposes, "query")
+	} else if purpose == "query" {
+		probePurposes = append(probePurposes, "review")
+	}
+	for _, candidate := range probePurposes {
+		found, err := s.repo.Credential(ctx, id, candidate)
+		if err != nil {
+			return nil, "", err
+		}
+		if found != nil {
+			return found, candidate, nil
+		}
+	}
+	return nil, "", ErrCredentialMissing
+}
+
+// resolveProbeTLSMaterial loads TLS material for the resolved credential purpose, falling back to the requested purpose.
+func (s *Service) resolveProbeTLSMaterial(ctx context.Context, id int64, resolvedPurpose, purpose string) DatabaseTLSMaterialModel {
+	tlsPurposes := []string{resolvedPurpose}
+	if resolvedPurpose != purpose {
+		tlsPurposes = append(tlsPurposes, purpose)
+	}
+	for _, tlsPurpose := range tlsPurposes {
+		found, err := s.repo.TLSMaterialForPurpose(ctx, id, tlsPurpose)
+		if err == nil && found != nil {
+			return *found
+		}
+	}
+	return DatabaseTLSMaterialModel{}
 }
 
 // TestInterval is the minimum interval between connection tests (429 rate-limit window).
@@ -490,12 +455,12 @@ var ErrTaskNotFound = errors.New("datasource: task not found")
 
 // TaskByID loads an async task by ID.
 func (s *Service) TaskByID(ctx context.Context, taskID int64) (*tasks.AsyncTaskModel, error) {
-	var task tasks.AsyncTaskModel
-	if err := s.taskDBOrDefault().WithContext(ctx).Table(s.taskTable()).Where("id = ?", taskID).First(&task).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, ErrTaskNotFound
-		}
+	task, err := s.repo.TaskByID(ctx, taskID)
+	if err != nil {
 		return nil, err
 	}
-	return &task, nil
+	if task == nil {
+		return nil, ErrTaskNotFound
+	}
+	return task, nil
 }

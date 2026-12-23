@@ -40,6 +40,8 @@ import (
 	"github.com/acorndb/portcullis/backend/internal/crypto"
 	"github.com/acorndb/portcullis/backend/internal/logging"
 	"github.com/acorndb/portcullis/backend/internal/metadatadb"
+	databasemodel "github.com/acorndb/portcullis/backend/internal/models/database"
+	identitymodel "github.com/acorndb/portcullis/backend/internal/models/identity"
 	"github.com/acorndb/portcullis/backend/internal/realtime"
 )
 
@@ -129,72 +131,26 @@ func runServe(ctx context.Context, args []string) error {
 		}
 	}()
 
-	keyring, err := crypto.NewFileKeyHealth(cfg.KeyProvider.Path)
+	platform, err := wireServePlatform(ctx, &cfg, metadataMySQL, logger)
 	if err != nil {
 		return err
 	}
-
-	// Platform: Parse keyring into crypter and wire identity/flow/datasource services.
-	ring, err := crypto.LoadKeyring(cfg.KeyProvider.Path)
-	if err != nil {
-		logger.Error("keyring load failed", zap.Error(err))
-		return err
-	}
-	crypter, err := crypto.NewCrypter(ring)
-	if err != nil {
-		return err
-	}
-	// Identity storage lives in the MySQL metadata store.
-	metadataRecorder, err := auditlog.NewRecorder(metadataMySQL)
-	if err != nil {
-		return err
-	}
-	hub := realtime.NewHub()
-	metadataRecorder.SetRealtimeHub(hub)
-	// Domain events persist to t_domain_events; the poller fans them out to every replica.
-	go realtime.StartMySQLPoller(ctx, metadataMySQL, hub, logger, time.Second)
-	sessionStore, err := identity.NewSessionStore(metadataMySQL, identity.DefaultSessionTTL)
-	if err != nil {
-		return err
-	}
-	identitySvc, err := identity.NewService(metadataMySQL, sessionStore, crypter, metadataRecorder)
-	if err != nil {
-		return err
-	}
-	dsFactory, err := databasesvc.NewFactory(crypter)
-	if err != nil {
-		return err
-	}
-	datasourceSvc, err := databasesvc.NewService(metadataMySQL, dsFactory, crypter, metadataRecorder)
-	if err != nil {
-		return err
-	}
-	// Connection-test tasks are v1 state and live in the MySQL metadata store.
-	datasourceSvc.SetTaskDB(metadataMySQL)
 	// Bootstrap built-in admin: only when users table is empty and a password file is provided (initial install).
-	if *bootstrapAdminPasswordFile != "" {
-		pw, readErr := os.ReadFile(*bootstrapAdminPasswordFile)
-		if readErr != nil {
-			return readErr
-		}
-		if err := identitySvc.BootstrapAdmin(ctx, strings.TrimSpace(string(pw))); err != nil {
-			logger.Warn("builtin admin bootstrap skipped", zap.Error(err))
-		} else {
-			logger.Info("builtin admin bootstrapped")
-		}
+	if err := bootstrapBuiltinAdmin(ctx, platform.identitySvc, *bootstrapAdminPasswordFile, logger); err != nil {
+		return err
 	}
 
 	checks := []health.Check{
-		{Name: "key_provider", Check: keyring.Health},
+		{Name: "key_provider", Check: platform.keyring.Health},
 	}
 	readiness := health.NewReadiness(logger, checks...)
 
 	wiredDeps, err := app.BuildServeDeps(ctx, app.ServeDeps{
 		Logger:           logger,
 		Readiness:        readiness,
-		SessionStore:     sessionStore,
+		SessionStore:     platform.sessionStore,
 		MetadataMySQL:    metadataMySQL,
-		MetadataRecorder: metadataRecorder,
+		MetadataRecorder: platform.recorder,
 		SessionOption: httpmiddleware.SessionOptions{
 			CookieName:       httpmiddleware.SessionCookieName,
 			Secure:           cfg.Session.Secure,
@@ -209,13 +165,13 @@ func runServe(ctx context.Context, args []string) error {
 		// NEW-AUTH-01: trusted proxy CIDRs (empty/nil = trust no proxies, direct-connection semantics).
 		TrustedProxies:   cfg.TrustedProxies,
 		DevViewAsEnabled: cfg.Environment == "development",
-		RealtimeHub:      hub,
+		RealtimeHub:      platform.hub,
 		Platform: &identityapi.PlatformDeps{
-			Identity:     identitySvc,
-			Sessions:     sessionStore,
-			Databases:    datasourceSvc,
-			Recorder:     metadataRecorder,
-			CoreDeps:     identity.CoreDeps{DB: metadataMySQL, Crypter: crypter},
+			Identity:     platform.identitySvc,
+			Sessions:     platform.sessionStore,
+			Databases:    platform.datasourceSvc,
+			Recorder:     platform.recorder,
+			CoreDeps:     identity.CoreDeps{DB: metadataMySQL, Crypter: platform.crypter},
 			SecureCookie: cfg.Session.Secure,
 		},
 	})
@@ -237,6 +193,88 @@ func runServe(ctx context.Context, args []string) error {
 	err = server.Run(ctx)
 	logger.Info("serve stopped")
 	return err
+}
+
+// servePlatform holds the keyring, crypter, event recorder and core domain services wired for serve mode.
+type servePlatform struct {
+	keyring       *crypto.FileKeyHealth
+	crypter       *crypto.Crypter
+	recorder      *auditlog.Recorder
+	hub           *realtime.Hub
+	sessionStore  *identity.SessionStore
+	identitySvc   *identity.Service
+	datasourceSvc *databasesvc.Service
+}
+
+// wireServePlatform builds the key/crypto/keyring, recorder, realtime hub and identity/datasource services.
+func wireServePlatform(ctx context.Context, cfg *config.Config, metadataMySQL *gorm.DB, logger *zap.Logger) (servePlatform, error) {
+	keyring, err := crypto.NewFileKeyHealth(cfg.KeyProvider.Path)
+	if err != nil {
+		return servePlatform{}, err
+	}
+
+	// Platform: Parse keyring into crypter and wire identity/flow/datasource services.
+	ring, err := crypto.LoadKeyring(cfg.KeyProvider.Path)
+	if err != nil {
+		logger.Error("keyring load failed", zap.Error(err))
+		return servePlatform{}, err
+	}
+	crypter, err := crypto.NewCrypter(ring)
+	if err != nil {
+		return servePlatform{}, err
+	}
+	// Identity storage lives in the MySQL metadata store.
+	metadataRecorder, err := auditlog.NewRecorder(metadataMySQL)
+	if err != nil {
+		return servePlatform{}, err
+	}
+	hub := realtime.NewHub()
+	metadataRecorder.SetRealtimeHub(hub)
+	// Domain events persist to t_domain_events; the poller fans them out to every replica.
+	go realtime.StartMySQLPoller(ctx, metadataMySQL, hub, logger, time.Second)
+	identityRepo := identitymodel.NewRepository(metadataMySQL)
+	sessionStore, err := identity.NewSessionStore(identityRepo, identity.DefaultSessionTTL)
+	if err != nil {
+		return servePlatform{}, err
+	}
+	identitySvc, err := identity.NewService(identityRepo, sessionStore, crypter, metadataRecorder)
+	if err != nil {
+		return servePlatform{}, err
+	}
+	dsFactory, err := databasesvc.NewFactory(crypter)
+	if err != nil {
+		return servePlatform{}, err
+	}
+	datasourceSvc, err := databasesvc.NewService(databasemodel.NewRepository(metadataMySQL), dsFactory, crypter, metadataRecorder)
+	if err != nil {
+		return servePlatform{}, err
+	}
+	return servePlatform{
+		keyring:       keyring,
+		crypter:       crypter,
+		recorder:      metadataRecorder,
+		hub:           hub,
+		sessionStore:  sessionStore,
+		identitySvc:   identitySvc,
+		datasourceSvc: datasourceSvc,
+	}, nil
+}
+
+// bootstrapBuiltinAdmin seeds the built-in admin from passwordFile when the users table is empty.
+func bootstrapBuiltinAdmin(ctx context.Context, svc *identity.Service, passwordFile string, logger *zap.Logger) error {
+	if passwordFile == "" {
+		return nil
+	}
+	pw, readErr := os.ReadFile(passwordFile)
+	if readErr != nil {
+		return readErr
+	}
+	if err := svc.BootstrapAdmin(ctx, strings.TrimSpace(string(pw))); err != nil {
+		logger.Warn("builtin admin bootstrap skipped", zap.Error(err))
+	} else {
+		logger.Info("builtin admin bootstrapped")
+	}
+	return nil
 }
 
 // applyInstanceDefaults populates observability field defaults: instance_id uses hostname+PID,

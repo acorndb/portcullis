@@ -8,11 +8,7 @@ import (
 
 	bizerr "github.com/acorndb/portcullis/backend/internal/errors"
 
-	"gorm.io/gorm"
-
 	"github.com/acorndb/portcullis/backend/internal/models/query"
-
-	settingsmodel "github.com/acorndb/portcullis/backend/internal/models/settings"
 )
 
 // flowCapability is one datasource capability granted by the query flow.
@@ -57,29 +53,26 @@ type SessionView struct {
 
 // resolveCapabilityState maps the datasource's current state onto a frozen capability row
 // (disabled -> datasource_unavailable; identity drift -> terminal identity_changed).
-func (s *Services) resolveCapabilityState(ctx context.Context, tx *gorm.DB, c flowCapability) (string, error) {
-	type dsRow struct {
-		Enabled    bool    `gorm:"column:enabled"`
-		IdentityFP *string `gorm:"column:identity_fingerprint"`
-	}
-	var ds dsRow
-	if err := s.metadataDB().WithContext(ctx).Raw(
-		`select enabled, identity_fingerprint from t_databases where id = ?`, c.DatabaseID).
-		Scan(&ds).Error; err != nil {
+func (s *Services) resolveCapabilityState(ctx context.Context, c flowCapability) (string, error) {
+	enabled, identityFP, err := s.metadataDB().DatabaseCapabilityInput(ctx, c.DatabaseID)
+	if err != nil {
 		return "", err
 	}
-	if ds.IdentityFP == nil || *ds.IdentityFP == "" || *ds.IdentityFP != c.IdentityFP {
+	if identityFP == nil || *identityFP == "" || *identityFP != c.IdentityFP {
 		return string(query.CapIdentity), nil
 	}
-	if !ds.Enabled {
+	if !enabled {
 		return string(query.CapUnavailable), nil
 	}
 	return string(query.CapActive), nil
 }
 
-func (s *Services) sessionViewLocked(ctx context.Context, tx *gorm.DB, row *query.QuerySessionModel) *SessionView {
-	var caps []query.QuerySessionCapabilityModel
-	_ = tx.WithContext(ctx).Where("session_id = ?", row.ID).Order("datasource_name_snapshot").Find(&caps)
+type sessionCapabilitySource interface {
+	SessionCapabilities(ctx context.Context, sessionID int64) ([]query.QuerySessionCapabilityModel, error)
+}
+
+func (s *Services) sessionViewLocked(ctx context.Context, source sessionCapabilitySource, row *query.QuerySessionModel) *SessionView {
+	caps, _ := source.SessionCapabilities(ctx, row.ID)
 	view := &SessionView{
 		ID: row.ID, UserID: row.UserIDSnapshot, State: row.State,
 		GrantID:      row.GrantID,
@@ -98,9 +91,9 @@ func (s *Services) sessionViewLocked(ctx context.Context, tx *gorm.DB, row *quer
 // ensureSessionUsable verifies that a Session is usable (including lazy terminal advancement for Grant expiration/revocation,
 // user deletion, and approval-toggle changes invalidating approval-free Sessions).
 func (s *Services) ensureSessionUsable(ctx context.Context, sessionID int64) (*query.QuerySessionModel, error) {
-	var row query.QuerySessionModel
-	if err := s.DB.WithContext(ctx).Where("id = ?", sessionID).First(&row).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
+	row, err := s.DB.FindSession(ctx, sessionID)
+	if err != nil {
+		if errors.Is(err, query.ErrNotFound) {
 			return nil, bizerr.NotFound()
 		}
 		return nil, err
@@ -130,7 +123,7 @@ func (s *Services) ensureSessionUsable(ctx context.Context, sessionID int64) (*q
 		if !allowed {
 			return nil, bizerr.QuerySessionClosed()
 		}
-		return &row, nil
+		return row, nil
 	}
 	// Flow-scoped sessions predate the database-first console and are no longer
 	// created; fail closed instead of re-verifying retired permission-group grants.
@@ -142,8 +135,5 @@ func (s *Services) userExists(ctx context.Context, userID int64) (bool, error) {
 	if s.UserDirectory != nil {
 		return s.UserDirectory.UserExists(ctx, userID)
 	}
-	var count int64
-	err := s.metadataDB().WithContext(ctx).Table(settingsmodel.Table(s.metadataDB(), "users")).
-		Where("id = ?", userID).Count(&count).Error
-	return count > 0, err
+	return s.metadataDB().UserExists(ctx, userID)
 }

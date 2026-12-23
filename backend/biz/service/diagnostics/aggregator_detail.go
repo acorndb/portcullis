@@ -3,7 +3,6 @@ package diagnostics
 
 import (
 	"context"
-	"errors"
 	"math"
 	"sort"
 	"strings"
@@ -13,8 +12,6 @@ import (
 
 	"github.com/acorndb/portcullis/backend/internal/authorization/auditlog"
 	"github.com/acorndb/portcullis/backend/internal/models/diagnostics"
-
-	"gorm.io/gorm"
 )
 
 func buildOverviewComparisonCharts(
@@ -115,13 +112,7 @@ func (s *Services) ensureStatementTemplate(
 	now := time.Now().UTC()
 	if err != nil || strings.TrimSpace(rawTmpl) == "" {
 		stmt.TemplateStatus = "unavailable"
-		_ = s.DB.WithContext(ctx).Model(&diagnostics.SQLDiagnosticsStatementModel{}).
-			Where("id = ?", stmt.ID).
-			Updates(map[string]any{
-				"template_status": "unavailable",
-				"version":         gorm.Expr("version + 1"),
-				"updated_at":      now,
-			}).Error
+		_ = s.repo.MarkStatementTemplateUnavailable(ctx, stmt.ID, now)
 		note := "Target database did not return a normalized SQL template (restricted by privileges or evicted); displaying aggregated metrics only"
 		return nil, &note
 	}
@@ -139,19 +130,15 @@ func (s *Services) ensureStatementTemplate(
 	stmt.TemplateFetchedAt = &now
 	stmt.PortcullisFingerprint = yfp
 
-	_ = s.DB.WithContext(ctx).Model(&diagnostics.SQLDiagnosticsStatementModel{}).
-		Where("id = ?", stmt.ID).
-		Updates(map[string]any{
-			"template_status":        "available",
-			"template_ciphertext":    env.Ciphertext,
-			"template_nonce":         env.Nonce,
-			"template_key_id":        env.KeyID,
-			"template_algorithm":     env.Algorithm,
-			"template_fetched_at":    now,
-			"portcullis_fingerprint": yfp,
-			"version":                gorm.Expr("version + 1"),
-			"updated_at":             now,
-		}).Error
+	_ = s.repo.SaveStatementTemplate(ctx, stmt.ID, diagnostics.StatementTemplateUpdate{
+		TemplateCiphertext:    env.Ciphertext,
+		TemplateNonce:         env.Nonce,
+		TemplateKeyID:         env.KeyID,
+		TemplateAlgorithm:     env.Algorithm,
+		TemplateFetchedAt:     now,
+		PortcullisFingerprint: yfp,
+		UpdatedAt:             now,
+	})
 	return &rawTmpl, nil
 }
 
@@ -168,11 +155,8 @@ func (s *Services) buildOrderComparison(
 	}
 
 	// Load confirmed change order links.
-	var links []diagnostics.SQLDiagnosticsOrderLinkModel
-	if err := s.DB.WithContext(ctx).
-		Where("datasource_id = ? and statement_id = ?", datasourceID, stmt.ID).
-		Order("created_at desc").
-		Find(&links).Error; err != nil {
+	links, err := s.repo.ListOrderLinks(ctx, datasourceID, stmt.ID)
+	if err != nil {
 		return nil, err
 	}
 	linkByOrderID := make(map[int64]diagnostics.SQLDiagnosticsOrderLinkModel, len(links))
@@ -181,20 +165,7 @@ func (s *Services) buildOrderComparison(
 	}
 
 	// Discover completed change orders on this datasource (associated via order_stages.datasource_id).
-	var candidateRows []struct {
-		ID          int64     `gorm:"column:id"`
-		DisplayNo   string    `gorm:"column:display_no"`
-		Title       string    `gorm:"column:title"`
-		State       string    `gorm:"column:state"`
-		CompletedAt time.Time `gorm:"column:completed_at"`
-	}
-	_ = s.DB.WithContext(ctx).Raw(`
-		select id, coalesce(display_number, '') as display_no, coalesce(reason, '') as title, state,
-		       coalesce(end_time, create_time) as completed_at
-		from t_work_orders
-		where primary_database_id = ? and state = 'completed'
-		order by completed_at desc
-		limit 10`, datasourceID).Scan(&candidateRows).Error
+	candidateRows, _ := s.repo.ListCandidateOrders(ctx, datasourceID)
 
 	for _, c := range candidateRows {
 		hint := "time_overlap_only"
@@ -271,11 +242,8 @@ func (s *Services) computeWindowMetrics(
 	from time.Time,
 	to time.Time,
 ) (*diagnostics.DiagnosticsWindowMetricsView, error) {
-	var buckets []diagnostics.SQLDiagnosticsBucketMetricModel
-	if err := s.DB.WithContext(ctx).
-		Where("datasource_id = ? and statement_id = ? and bucket_end >= ? and bucket_end <= ? and first_observed = false",
-			datasourceID, statementID, from, to).
-		Find(&buckets).Error; err != nil {
+	buckets, err := s.repo.ListWindowDeltaBuckets(ctx, datasourceID, statementID, from, to)
+	if err != nil {
 		return nil, err
 	}
 	var calls int64
@@ -314,25 +282,15 @@ func (s *Services) ConfirmOrderLink(
 		return nil, bizerr.Validation("Unsupported order relation_kind")
 	}
 
-	var stmt diagnostics.SQLDiagnosticsStatementModel
-	if err := s.DB.WithContext(ctx).
-		Where("id = ? and datasource_id = ?", statementID, datasourceID).
-		First(&stmt).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
+	if _, err := s.repo.GetStatement(ctx, statementID, datasourceID); err != nil {
+		if diagnostics.IsNotFound(err) {
 			return nil, bizerr.NotFound()
 		}
 		return nil, err
 	}
 
-	var orderRow struct {
-		ID          int64      `gorm:"column:id"`
-		DisplayNo   string     `gorm:"column:display_no"`
-		CompletedAt *time.Time `gorm:"column:completed_at"`
-		UpdatedAt   time.Time  `gorm:"column:updated_at"`
-	}
-	if err := s.DB.WithContext(ctx).Raw(`
-		select id, coalesce(display_number, '') as display_no, end_time as completed_at, update_time as updated_at
-		from t_work_orders where id = ?`, changeOrderID).Scan(&orderRow).Error; err != nil || orderRow.ID == 0 {
+	orderRow, err := s.repo.GetOrderRow(ctx, changeOrderID)
+	if err != nil || orderRow == nil || orderRow.ID == 0 {
 		return nil, bizerr.NotFound()
 	}
 	execAt := orderRow.CompletedAt
@@ -353,23 +311,15 @@ func (s *Services) ConfirmOrderLink(
 		ConfirmedByUserID: actor.UserID,
 		CreatedAt:         now,
 	}
-	var existing diagnostics.SQLDiagnosticsOrderLinkModel
-	err := s.DB.WithContext(ctx).
-		Where("statement_id = ? and change_order_id = ?", statementID, orderRow.ID).
-		First(&existing).Error
+	existing, err := s.repo.GetOrderLink(ctx, statementID, orderRow.ID)
 	if err == nil {
 		link.ID = existing.ID
 		link.CreatedAt = existing.CreatedAt
-		if err := s.DB.WithContext(ctx).Model(&existing).Updates(map[string]any{
-			"target_statement_id":  targetStatementID,
-			"relation_kind":        relationKind,
-			"order_executed_at":    execAt,
-			"confirmed_by_user_id": actor.UserID,
-		}).Error; err != nil {
+		if err := s.repo.UpdateOrderLink(ctx, existing, targetStatementID, relationKind, execAt, actor.UserID); err != nil {
 			return nil, err
 		}
-	} else if errors.Is(err, gorm.ErrRecordNotFound) {
-		if err := s.DB.WithContext(ctx).Create(&link).Error; err != nil {
+	} else if diagnostics.IsNotFound(err) {
+		if err := s.repo.CreateOrderLink(ctx, &link); err != nil {
 			return nil, err
 		}
 	} else {

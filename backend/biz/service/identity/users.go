@@ -10,13 +10,9 @@ import (
 	"strings"
 	"time"
 
-	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
-
 	"github.com/acorndb/portcullis/backend/internal/authorization/auditlog"
 	bizerr "github.com/acorndb/portcullis/backend/internal/errors"
-	settingsmodel "github.com/acorndb/portcullis/backend/internal/models/settings"
-	"github.com/acorndb/portcullis/backend/pkg/dbtx"
+	identitymodel "github.com/acorndb/portcullis/backend/internal/models/identity"
 	"github.com/acorndb/portcullis/backend/pkg/ptr"
 )
 
@@ -52,14 +48,14 @@ func UserViewOf(u *UserModel) UserView {
 // GetUser returns one user by id (used by domains that snapshot the actor, such
 // as database-member grants).
 func (s *Service) GetUser(ctx context.Context, userID int64) (*UserView, error) {
-	var row UserModel
-	if err := s.db.WithContext(ctx).Table(settingsmodel.Table(s.db, "users")).Where("id = ?", userID).First(&row).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
+	row, err := s.repo.FindUserByID(ctx, userID)
+	if err != nil {
+		if errors.Is(err, identitymodel.ErrNotFound) {
 			return nil, bizerr.ErrNotFound
 		}
 		return nil, err
 	}
-	view := UserViewOf(&row)
+	view := UserViewOf(row)
 	return &view, nil
 }
 
@@ -75,29 +71,17 @@ func (s *Service) ListUsers(ctx context.Context, limit int, after, search, kind 
 	default:
 		return nil, nil, bizerr.ErrValidationFailed
 	}
-	q := s.db.WithContext(ctx).Table(settingsmodel.Table(s.db, "users")).
-		Order("created_at asc, id asc").Limit(limit + 1)
+	var cursor *UserModel
 	if after != "" {
 		// after is the ID cursor of the last item on the previous page.
-		var cursor UserModel
-		if err := s.db.WithContext(ctx).Table(settingsmodel.Table(s.db, "users")).Select("created_at", "id").
-			Where("id = ?", after).First(&cursor).Error; err != nil {
+		c, err := s.repo.FindUserCursor(ctx, after)
+		if err != nil {
 			return nil, nil, bizerr.ErrNotFound
 		}
-		q = q.Where("(created_at, id) > (?, ?)", cursor.CreatedAt, cursor.ID)
+		cursor = c
 	}
-	switch kind {
-	case "builtin_admin":
-		q = q.Where("is_builtin_admin = ?", true)
-	case "local_user":
-		q = q.Where("is_builtin_admin = ?", false)
-	}
-	if search != "" {
-		needle := "%" + strings.ToLower(search) + "%"
-		q = q.Where("lower(username) like ? or lower(display_name) like ? or lower(email) like ?", needle, needle, needle)
-	}
-	var rows []UserModel
-	if err := q.Find(&rows).Error; err != nil {
+	rows, err := s.repo.ListUsers(ctx, limit, cursor, search, kind)
+	if err != nil {
 		return nil, nil, err
 	}
 	hasMore := len(rows) > limit
@@ -113,12 +97,8 @@ func (s *Service) ListUsers(ctx context.Context, limit int, after, search, kind 
 	if len(userIDs) > 0 {
 		// Read in creation order and keep the first provider per user instead of
 		// relying on DISTINCT ON.
-		var extRows []ExternalIdentityModel
-		if err := s.db.WithContext(ctx).Table(settingsmodel.Table(s.db, "external_identities")).
-			Select("user_id", "provider_kind", "created_at").
-			Where("user_id in ?", userIDs).
-			Order("user_id asc, created_at asc").
-			Find(&extRows).Error; err != nil {
+		extRows, err := s.repo.ListExternalIdentitiesByUserIDs(ctx, userIDs)
+		if err != nil {
 			return nil, nil, err
 		}
 		providersByUser := make(map[int64]string, len(extRows))
@@ -178,26 +158,26 @@ func (s *Service) UpdateUser(ctx context.Context, actor ActorRef, userID int64, 
 	if displayName == nil && email == nil && rolePtr == nil {
 		return nil, bizerr.ErrValidationFailed
 	}
-	updates := map[string]any{"version": gorm.Expr("version + 1"), "updated_at": time.Now().UTC()}
+	update := identitymodel.UserUpdate{Now: time.Now().UTC()}
 	if displayName != nil {
 		if *displayName == "" {
 			return nil, bizerr.ErrValidationFailed
 		}
-		updates["display_name"] = *displayName
+		update.DisplayName = displayName
 	}
 	if email != nil {
 		if !validOptionalEmail(*email) {
 			return nil, bizerr.ErrValidationFailed
 		}
-		updates["email"] = nilIfEmpty(email)
+		update.Email = email
 	}
 	if rolePtr != nil {
 		if *rolePtr != "user" && *rolePtr != "admin" {
 			return nil, bizerr.ErrValidationFailed
 		}
-		var target UserModel
-		if err := s.db.WithContext(ctx).Table(settingsmodel.Table(s.db, "users")).Where("id = ?", userID).First(&target).Error; err != nil {
-			if errors.Is(err, gorm.ErrRecordNotFound) {
+		target, err := s.repo.FindUserByID(ctx, userID)
+		if err != nil {
+			if errors.Is(err, identitymodel.ErrNotFound) {
 				return nil, bizerr.ErrNotFound
 			}
 			return nil, err
@@ -205,25 +185,23 @@ func (s *Service) UpdateUser(ctx context.Context, actor ActorRef, userID int64, 
 		if target.IsBuiltinAdmin && *rolePtr != "admin" {
 			return nil, bizerr.AdminImmutableError{}
 		}
-		updates["role"] = *rolePtr
+		update.Role = rolePtr
 	}
-	res := s.db.WithContext(ctx).Table(settingsmodel.Table(s.db, "users")).
-		Where("id = ? and version = ?", userID, expectVersion).
-		Updates(updates)
-	if res.Error != nil {
-		return nil, res.Error
+	rows, err := s.repo.UpdateUser(ctx, userID, expectVersion, update)
+	if err != nil {
+		return nil, err
 	}
-	if res.RowsAffected == 0 {
-		if s.userExists(ctx, userID) {
+	if rows == 0 {
+		if s.repo.UserExists(ctx, userID) {
 			return nil, bizerr.ErrVersionConflict
 		}
 		return nil, bizerr.ErrNotFound
 	}
-	var user UserModel
-	if err := s.db.WithContext(ctx).Table(settingsmodel.Table(s.db, "users")).Where("id = ?", userID).First(&user).Error; err != nil {
+	user, err := s.repo.FindUserByID(ctx, userID)
+	if err != nil {
 		return nil, err
 	}
-	view := UserViewOf(&user)
+	view := UserViewOf(user)
 	if provider, err := s.AuthProviderOf(ctx, user.ID); err == nil && provider != "" {
 		view.AuthProvider = provider
 	}
@@ -245,9 +223,9 @@ func (s *Service) ResetUserPassword(ctx context.Context, actor ActorRef, userID 
 	if len(newPassword) < 12 || len(newPassword) > 1024 {
 		return bizerr.ErrValidationFailed
 	}
-	var user UserModel
-	if err := s.db.WithContext(ctx).Table(settingsmodel.Table(s.db, "users")).Where("id = ?", userID).First(&user).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
+	user, err := s.repo.FindUserByID(ctx, userID)
+	if err != nil {
+		if errors.Is(err, identitymodel.ErrNotFound) {
 			return bizerr.ErrNotFound
 		}
 		return err
@@ -255,9 +233,8 @@ func (s *Service) ResetUserPassword(ctx context.Context, actor ActorRef, userID 
 	if user.IsBuiltinAdmin {
 		return bizerr.AdminImmutableError{}
 	}
-	var external int64
-	if err := s.db.WithContext(ctx).Table(settingsmodel.Table(s.db, "external_identities")).
-		Where("user_id = ?", userID).Count(&external).Error; err != nil {
+	external, err := s.repo.CountExternalIdentitiesByUserID(ctx, userID)
+	if err != nil {
 		return err
 	}
 	if external > 0 {
@@ -268,12 +245,10 @@ func (s *Service) ResetUserPassword(ctx context.Context, actor ActorRef, userID 
 	if err != nil {
 		return err
 	}
-	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var locked UserModel
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
-			Table(settingsmodel.Table(tx, "users")).
-			Where("id = ?", userID).First(&locked).Error; err != nil {
-			if errors.Is(err, gorm.ErrRecordNotFound) {
+	return s.repo.Transaction(ctx, func(tx *identitymodel.Tx) error {
+		locked, err := tx.LockUserForUpdate(ctx, userID)
+		if err != nil {
+			if errors.Is(err, identitymodel.ErrNotFound) {
 				return bizerr.ErrNotFound
 			}
 			return err
@@ -281,20 +256,14 @@ func (s *Service) ResetUserPassword(ctx context.Context, actor ActorRef, userID 
 		if locked.IsBuiltinAdmin {
 			return bizerr.AdminImmutableError{}
 		}
-		var lockedExternal int64
-		if err := tx.Table(settingsmodel.Table(tx, "external_identities")).
-			Where("user_id = ?", userID).Count(&lockedExternal).Error; err != nil {
+		lockedExternal, err := tx.CountExternalIdentitiesByUserID(ctx, userID)
+		if err != nil {
 			return err
 		}
 		if lockedExternal > 0 {
 			return bizerr.ErrPasswordManagedByIdentitySource
 		}
-		if err := tx.Table(settingsmodel.Table(tx, "users")).Where("id = ?", userID).
-			Updates(map[string]any{
-				"password_hash": hash,
-				"version":       gorm.Expr("version + 1"),
-				"updated_at":    time.Now().UTC(),
-			}).Error; err != nil {
+		if err := tx.UpdateUserPasswordWithVersion(ctx, userID, hash, time.Now().UTC()); err != nil {
 			return err
 		}
 		if err := s.sessions.RevokeByUser(ctx, tx, locked.ID, "admin_password_reset"); err != nil {
@@ -344,9 +313,9 @@ var nonTerminalOrderStates = []string{
 
 // GetDeletionImpact computes the impact of deleting a user (read-only).
 func (s *Service) GetDeletionImpact(ctx context.Context, actor ActorRef, userID int64) (*DeletionImpact, error) {
-	var user UserModel
-	if err := s.db.WithContext(ctx).Table(settingsmodel.Table(s.db, "users")).Where("id = ?", userID).First(&user).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
+	user, err := s.repo.FindUserByID(ctx, userID)
+	if err != nil {
+		if errors.Is(err, identitymodel.ErrNotFound) {
 			return nil, bizerr.ErrNotFound
 		}
 		return nil, err
@@ -359,27 +328,22 @@ func (s *Service) GetDeletionImpact(ctx context.Context, actor ActorRef, userID 
 		HistoricalSnapshotsPreserved: true,
 		CalculatedAt:                 time.Now().UTC(),
 	}
-	db := s.db.WithContext(ctx)
 	if user.IsBuiltinAdmin {
 		impact.Blockers = append(impact.Blockers, DeletionImpactBlocker{Code: "builtin_admin_immutable", Count: 1})
 	}
-	var activeOrders int64
-	if err := db.Table(settingsmodel.Table(s.db, "work_orders")).
-		Where("submitter_user_id_snapshot = ? and state in ?", userID, nonTerminalOrderStates).
-		Count(&activeOrders).Error; err != nil {
+	activeOrders, err := s.repo.CountActiveOrdersBySubmitter(ctx, userID, nonTerminalOrderStates)
+	if err != nil {
 		return nil, err
 	}
 	if activeOrders > 0 {
 		impact.Blockers = append(impact.Blockers, DeletionImpactBlocker{Code: "active_orders", Count: activeOrders})
 	}
-	if err := db.Table(settingsmodel.Table(s.db, "work_order_approval_actors")).
-		Where("reviewer_user_id_snapshot = ?", userID).
-		Count(&impact.FlowActorReferences).Error; err != nil {
+	impact.FlowActorReferences, err = s.repo.CountApprovalActorReferences(ctx, userID)
+	if err != nil {
 		return nil, err
 	}
-	if err := db.Table(settingsmodel.Table(s.db, "query_sessions")).
-		Where("user_id_snapshot = ? and state = 'active'", userID).
-		Count(&impact.ActiveQuerySessions).Error; err != nil {
+	impact.ActiveQuerySessions, err = s.repo.CountActiveQuerySessions(ctx, userID)
+	if err != nil {
 		return nil, err
 	}
 	impact.CanDelete = len(impact.Blockers) == 0
@@ -392,12 +356,10 @@ func (s *Service) GetDeletionImpact(ctx context.Context, actor ActorRef, userID 
 // domain_events/outbox and audit records in the same transaction.
 func (s *Service) DeleteUser(ctx context.Context, actor ActorRef, userID int64, expectVersion int64, meta RequestMeta) error {
 	var username string
-	err := dbtx.Serializable(ctx, s.db, func(idTx *gorm.DB) error {
-		var user UserModel
-		if err := idTx.Clauses(clause.Locking{Strength: "UPDATE"}).
-			Table(settingsmodel.Table(idTx, "users")).
-			Where("id = ?", userID).First(&user).Error; err != nil {
-			if errors.Is(err, gorm.ErrRecordNotFound) {
+	err := s.repo.Serializable(ctx, func(idTx *identitymodel.Tx) error {
+		user, err := idTx.LockUserForUpdate(ctx, userID)
+		if err != nil {
+			if errors.Is(err, identitymodel.ErrNotFound) {
 				return bizerr.ErrNotFound
 			}
 			return err
@@ -412,17 +374,17 @@ func (s *Service) DeleteUser(ctx context.Context, actor ActorRef, userID int64, 
 		if err := s.cleanupUserDomains(ctx, idTx, userID); err != nil {
 			return err
 		}
-		if err := idTx.Table(settingsmodel.Table(idTx, "external_identities")).Where("user_id = ?", userID).Delete(&ExternalIdentityModel{}).Error; err != nil {
+		if err := idTx.DeleteExternalIdentitiesByUser(ctx, userID); err != nil {
 			return err
 		}
-		if err := idTx.Exec("delete from "+settingsmodel.Table(idTx, "auth_sessions")+" where user_id = ?", userID).Error; err != nil {
+		if err := idTx.DeleteAuthSessionsByUser(ctx, userID); err != nil {
 			return err
 		}
-		res := idTx.Table(settingsmodel.Table(idTx, "users")).Where("id = ?", userID).Delete(&UserModel{})
-		if res.Error != nil {
-			return res.Error
+		rows, err := idTx.DeleteUser(ctx, userID)
+		if err != nil {
+			return err
 		}
-		if res.RowsAffected != 1 {
+		if rows != 1 {
 			return bizerr.ErrNotFound
 		}
 		return nil
@@ -450,54 +412,15 @@ func (s *Service) DeleteUser(ctx context.Context, actor ActorRef, userID int64, 
 // cleanupUserDomains removes the user's private rows (drafts, assistant history,
 // diagnostics reports, database memberships) and closes active query sessions,
 // while preserving submitted orders and approval snapshots.
-func (s *Service) cleanupUserDomains(ctx context.Context, tx *gorm.DB, userID int64) error {
-	var activeOrders int64
-	if err := tx.Table(settingsmodel.Table(tx, "work_orders")).
-		Where("submitter_user_id_snapshot = ? and state in ?", userID, nonTerminalOrderStates).
-		Count(&activeOrders).Error; err != nil {
+func (s *Service) cleanupUserDomains(ctx context.Context, tx *identitymodel.Tx, userID int64) error {
+	activeOrders, err := tx.CountActiveOrdersBySubmitter(ctx, userID, nonTerminalOrderStates)
+	if err != nil {
 		return err
 	}
 	if activeOrders > 0 {
 		return bizerr.ActiveOrdersError{Count: activeOrders}
 	}
-	// Only unsubmitted drafts belong to the user; submitted orders and their
-	// approval snapshots stay immutable for audit.
-	if err := tx.Exec(`delete from `+settingsmodel.Table(tx, "work_orders")+
-		` where submitter_user_id_snapshot = ? and state = 'draft'`, userID).Error; err != nil {
-		return err
-	}
-	if err := tx.Exec(`delete from `+settingsmodel.Table(tx, "ai_assistant_messages")+` where user_id = ?`, userID).Error; err != nil {
-		return err
-	}
-	if err := tx.Exec(`delete from `+settingsmodel.Table(tx, "ai_assistant_sessions")+` where user_id = ?`, userID).Error; err != nil {
-		return err
-	}
-	if err := tx.Exec(`delete from `+settingsmodel.Table(tx, "sql_diagnostics_ai_reports")+` where user_id = ?`, userID).Error; err != nil {
-		return err
-	}
-	if err := tx.Exec(`delete from `+settingsmodel.Table(tx, "database_members")+` where user_id = ?`, userID).Error; err != nil {
-		return err
-	}
-	// Close active query sessions (reason fixed to user_deleted).
-	if err := tx.Exec(`update `+settingsmodel.Table(tx, "query_sessions")+` set state = 'user_deleted',
-		closed_at = now(6), close_reason = 'user_deleted', version = version + 1
-		where user_id_snapshot = ? and state = 'active'`, userID).Error; err != nil {
-		return err
-	}
-	return nil
-}
-
-func (s *Service) userExists(ctx context.Context, userID int64) bool {
-	var count int64
-	_ = s.db.WithContext(ctx).Table(settingsmodel.Table(s.db, "users")).Where("id = ?", userID).Count(&count).Error
-	return count > 0
-}
-
-func nilIfEmpty(s *string) any {
-	if s == nil || *s == "" {
-		return nil
-	}
-	return *s
+	return tx.CleanupUserPrivateData(ctx, userID)
 }
 
 func validOptionalEmail(email string) bool {

@@ -244,7 +244,7 @@ func (s *Services) fetchMetadataCached(
 
 	timeoutMS := 30_000
 	if s.DB != nil {
-		if configured := s.loadQuerySettings(ctx, s.DB).DefaultTimeoutMS; configured > 0 {
+		if configured := s.loadQuerySettings(ctx).DefaultTimeoutMS; configured > 0 {
 			timeoutMS = configured
 		}
 	}

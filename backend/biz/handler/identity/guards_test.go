@@ -22,6 +22,7 @@ import (
 	gormlogger "gorm.io/gorm/logger"
 
 	identitysvc "github.com/acorndb/portcullis/backend/biz/service/identity"
+	identitymodel "github.com/acorndb/portcullis/backend/internal/models/identity"
 	session "github.com/acorndb/portcullis/backend/internal/session"
 )
 
@@ -88,7 +89,7 @@ func newGuardTestSessionStore(t *testing.T) *identitysvc.SessionStore {
 	if err != nil {
 		t.Fatal(err)
 	}
-	store, err := identitysvc.NewSessionStore(gdb, time.Hour)
+	store, err := identitysvc.NewSessionStore(identitymodel.NewRepository(gdb), time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}

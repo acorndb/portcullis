@@ -12,13 +12,10 @@ import (
 
 	"strconv"
 
-	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
-
 	"github.com/acorndb/portcullis/backend/internal/authorization/auditlog"
 	"github.com/acorndb/portcullis/backend/internal/crypto"
 	bizerr "github.com/acorndb/portcullis/backend/internal/errors"
-	settingsmodel "github.com/acorndb/portcullis/backend/internal/models/settings"
+	identitymodel "github.com/acorndb/portcullis/backend/internal/models/identity"
 	"github.com/acorndb/portcullis/backend/pkg/dbtx"
 	"github.com/acorndb/portcullis/backend/pkg/ptr"
 )
@@ -116,8 +113,7 @@ func (s *Service) CreateProvider(ctx context.Context, actor ActorRef, providerKe
 		row.SecretCiphertext, row.SecretNonce = env.Ciphertext, env.Nonce
 		row.SecretKeyID, row.SecretAlgorithm = ptr.NonZero(env.KeyID), ptr.NonZero(env.Algorithm)
 	}
-	err := s.db.WithContext(ctx).Table(settingsmodel.Table(s.db, "identity_providers")).Create(&row).Error
-	if err != nil {
+	if err := s.repo.CreateProvider(ctx, &row); err != nil {
 		if dbtx.IsUniqueViolation(err) {
 			// Unique provider_key conflict or singleton LDAP index conflict.
 			return nil, bizerr.ErrAlreadyExists
@@ -138,9 +134,9 @@ func (s *Service) CreateProvider(ctx context.Context, actor ActorRef, providerKe
 
 // ReplaceProvider updates a Provider: provider_key is immutable; Secret is preserved when omitted.
 func (s *Service) ReplaceProvider(ctx context.Context, actor ActorRef, providerID int64, expectVersion int64, displayName string, enabled bool, config json.RawMessage, secret []byte, meta RequestMeta) (*ProviderView, error) {
-	var row IdentityProviderModel
-	if err := s.db.WithContext(ctx).Table(settingsmodel.Table(s.db, "identity_providers")).Where("id = ?", providerID).First(&row).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
+	row, err := s.repo.FindProviderByID(ctx, providerID)
+	if err != nil {
+		if errors.Is(err, identitymodel.ErrNotFound) {
 			return nil, bizerr.ErrNotFound
 		}
 		return nil, err
@@ -154,10 +150,12 @@ func (s *Service) ReplaceProvider(ctx context.Context, actor ActorRef, providerI
 	if err := validateProviderConfig(row.ProviderKind, config); err != nil {
 		return nil, err
 	}
-	updates := map[string]any{
-		"display_name": displayName, "enabled": enabled,
-		"configuration": config, "configuration_hash": configHash(config),
-		"version": gorm.Expr("version + 1"), "updated_at": time.Now().UTC(),
+	update := identitymodel.ProviderUpdate{
+		DisplayName:       displayName,
+		Enabled:           enabled,
+		Configuration:     config,
+		ConfigurationHash: configHash(config),
+		Now:               time.Now().UTC(),
 	}
 	if len(secret) > 0 {
 		if s.crypter == nil {
@@ -171,26 +169,28 @@ func (s *Service) ReplaceProvider(ctx context.Context, actor ActorRef, providerI
 		if err != nil {
 			return nil, err
 		}
-		updates["secret_ciphertext"] = env.Ciphertext
-		updates["secret_nonce"] = env.Nonce
-		updates["secret_key_id"] = env.KeyID
-		updates["secret_algorithm"] = env.Algorithm
+		update.Secret = &identitymodel.ProviderSecretUpdate{
+			Ciphertext: env.Ciphertext,
+			Nonce:      env.Nonce,
+			KeyID:      env.KeyID,
+			Algorithm:  env.Algorithm,
+		}
 	}
-	res := s.db.WithContext(ctx).Table(settingsmodel.Table(s.db, "identity_providers")).
-		Where("id = ? and version = ?", providerID, expectVersion).Updates(updates)
-	if res.Error != nil {
-		return nil, res.Error
+	rows, err := s.repo.UpdateProvider(ctx, providerID, expectVersion, update)
+	if err != nil {
+		return nil, err
 	}
-	if res.RowsAffected == 0 {
-		if s.providerExists(ctx, providerID) {
+	if rows == 0 {
+		if s.repo.ProviderExists(ctx, providerID) {
 			return nil, bizerr.ErrVersionConflict
 		}
 		return nil, bizerr.ErrNotFound
 	}
-	if err := s.db.WithContext(ctx).Table(settingsmodel.Table(s.db, "identity_providers")).Where("id = ?", providerID).First(&row).Error; err != nil {
+	row, err = s.repo.FindProviderByID(ctx, providerID)
+	if err != nil {
 		return nil, err
 	}
-	view := ProviderViewOf(&row)
+	view := ProviderViewOf(row)
 	_ = s.audit.Audit(ctx, nil, auditlog.AuditInput{
 		EventType: "identity_provider.updated", ActorKind: "user",
 		ActorID: &actor.UserID, ActorUsername: &actor.Username,
@@ -203,10 +203,10 @@ func (s *Service) ReplaceProvider(ctx context.Context, actor ActorRef, providerI
 
 // DeleteProvider deletes a Provider: forbidden when ExternalIdentity bindings exist (1106/1006).
 func (s *Service) DeleteProvider(ctx context.Context, actor ActorRef, providerID int64, expectVersion int64, meta RequestMeta) error {
-	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var row IdentityProviderModel
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", providerID).First(&row).Error; err != nil {
-			if errors.Is(err, gorm.ErrRecordNotFound) {
+	return s.repo.Transaction(ctx, func(tx *identitymodel.Tx) error {
+		row, err := tx.LockProviderForUpdate(ctx, providerID)
+		if err != nil {
+			if errors.Is(err, identitymodel.ErrNotFound) {
 				return bizerr.ErrNotFound
 			}
 			return err
@@ -214,15 +214,14 @@ func (s *Service) DeleteProvider(ctx context.Context, actor ActorRef, providerID
 		if row.Version != expectVersion {
 			return bizerr.ErrConcurrentModification
 		}
-		var bindings int64
-		if err := tx.Table(settingsmodel.Table(tx, "external_identities")).
-			Where("provider_key = ?", row.ProviderKey).Count(&bindings).Error; err != nil {
+		bindings, err := tx.CountExternalIdentitiesByProviderKey(ctx, row.ProviderKey)
+		if err != nil {
 			return err
 		}
 		if bindings > 0 {
 			return bizerr.ErrReferenced
 		}
-		if err := tx.Table(settingsmodel.Table(tx, "identity_providers")).Where("id = ?", providerID).Delete(&IdentityProviderModel{}).Error; err != nil {
+		if err := tx.DeleteProvider(ctx, providerID); err != nil {
 			return err
 		}
 		return s.audit.Audit(ctx, nil, auditlog.AuditInput{
@@ -240,18 +239,16 @@ func (s *Service) ListProviders(ctx context.Context, limit int, after string) ([
 	if limit < 1 || limit > 200 {
 		return nil, nil, bizerr.ErrValidationFailed
 	}
-	q := s.db.WithContext(ctx).Table(settingsmodel.Table(s.db, "identity_providers")).
-		Order("created_at asc, id asc").Limit(limit + 1)
+	var cursor *IdentityProviderModel
 	if after != "" {
-		var cursor IdentityProviderModel
-		if err := s.db.WithContext(ctx).Table(settingsmodel.Table(s.db, "identity_providers")).Select("created_at", "id").
-			Where("id = ?", after).First(&cursor).Error; err != nil {
+		c, err := s.repo.FindProviderCursor(ctx, after)
+		if err != nil {
 			return nil, nil, bizerr.ErrNotFound
 		}
-		q = q.Where("(created_at, id) > (?, ?)", cursor.CreatedAt, cursor.ID)
+		cursor = c
 	}
-	var rows []IdentityProviderModel
-	if err := q.Find(&rows).Error; err != nil {
+	rows, err := s.repo.ListProviders(ctx, limit, cursor)
+	if err != nil {
 		return nil, nil, err
 	}
 	hasMore := len(rows) > limit
@@ -272,23 +269,21 @@ func (s *Service) ListProviders(ctx context.Context, limit int, after string) ([
 
 // GetProvider returns a single Provider view.
 func (s *Service) GetProvider(ctx context.Context, providerID int64) (*ProviderView, error) {
-	var row IdentityProviderModel
-	if err := s.db.WithContext(ctx).Table(settingsmodel.Table(s.db, "identity_providers")).Where("id = ?", providerID).First(&row).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
+	row, err := s.repo.FindProviderByID(ctx, providerID)
+	if err != nil {
+		if errors.Is(err, identitymodel.ErrNotFound) {
 			return nil, bizerr.ErrNotFound
 		}
 		return nil, err
 	}
-	view := ProviderViewOf(&row)
+	view := ProviderViewOf(row)
 	return &view, nil
 }
 
 // LDAPProvider returns the enabled LDAP Provider (global singleton).
 func (s *Service) LDAPProvider(ctx context.Context) (*IdentityProviderModel, *LDAPConfiguration, []byte, error) {
-	var row IdentityProviderModel
-	err := s.db.WithContext(ctx).Table(settingsmodel.Table(s.db, "identity_providers")).
-		Where("provider_kind = 'ldap' and enabled = true").First(&row).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
+	row, err := s.repo.FindEnabledLDAPProvider(ctx)
+	if errors.Is(err, identitymodel.ErrNotFound) {
 		return nil, nil, nil, bizerr.ErrNotFound
 	}
 	if err != nil {
@@ -298,20 +293,17 @@ func (s *Service) LDAPProvider(ctx context.Context) (*IdentityProviderModel, *LD
 	if err := json.Unmarshal(row.Configuration, &cfg); err != nil {
 		return nil, nil, nil, fmt.Errorf("identity: ldap configuration malformed")
 	}
-	secret, err := s.ProviderSecret(ctx, &row)
+	secret, err := s.ProviderSecret(ctx, row)
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	return &row, &cfg, secret, nil
+	return row, &cfg, secret, nil
 }
 
 // OIDCProviderByKey returns the enabled OIDC Provider matching key.
 func (s *Service) OIDCProviderByKey(ctx context.Context, providerKey string) (*IdentityProviderModel, *OIDCConfiguration, []byte, error) {
-	var row IdentityProviderModel
-	err := s.db.WithContext(ctx).Table(settingsmodel.Table(s.db, "identity_providers")).
-		Where("provider_kind = 'oidc' and provider_key = ? and enabled = true", providerKey).
-		First(&row).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
+	row, err := s.repo.FindEnabledOIDCProviderByKey(ctx, providerKey)
+	if errors.Is(err, identitymodel.ErrNotFound) {
 		return nil, nil, nil, bizerr.ErrNotFound
 	}
 	if err != nil {
@@ -321,25 +313,24 @@ func (s *Service) OIDCProviderByKey(ctx context.Context, providerKey string) (*I
 	if err := json.Unmarshal(row.Configuration, &cfg); err != nil {
 		return nil, nil, nil, fmt.Errorf("identity: oidc configuration malformed")
 	}
-	secret, err := s.ProviderSecret(ctx, &row)
+	secret, err := s.ProviderSecret(ctx, row)
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	return &row, &cfg, secret, nil
+	return row, &cfg, secret, nil
 }
 
 // providerByID loads one provider of kind regardless of its enabled state, used
 // by the connectivity tests that must work before a provider is enabled.
 func (s *Service) providerByID(ctx context.Context, providerID int64, kind string) (*IdentityProviderModel, error) {
-	var row IdentityProviderModel
-	if err := s.db.WithContext(ctx).Table(settingsmodel.Table(s.db, "identity_providers")).
-		Where("id = ? and provider_kind = ?", providerID, kind).First(&row).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
+	row, err := s.repo.FindProviderByIDAndKind(ctx, providerID, kind)
+	if err != nil {
+		if errors.Is(err, identitymodel.ErrNotFound) {
 			return nil, bizerr.ErrNotFound
 		}
 		return nil, err
 	}
-	return &row, nil
+	return row, nil
 }
 
 // OIDCProviderByID loads an OIDC Provider by ID (including decrypted Secret, regardless of enabled),
@@ -364,10 +355,8 @@ func (s *Service) OIDCProviderByID(ctx context.Context, providerID int64) (*Iden
 
 // ListEnabledOIDC returns all enabled OIDC Providers (displayed on the login page).
 func (s *Service) ListEnabledOIDC(ctx context.Context) ([]ProviderView, error) {
-	var rows []IdentityProviderModel
-	if err := s.db.WithContext(ctx).Table(settingsmodel.Table(s.db, "identity_providers")).
-		Where("provider_kind = 'oidc' and enabled = true").
-		Order("created_at asc").Find(&rows).Error; err != nil {
+	rows, err := s.repo.ListEnabledOIDC(ctx)
+	if err != nil {
 		return nil, err
 	}
 	views := make([]ProviderView, 0, len(rows))
@@ -379,16 +368,7 @@ func (s *Service) ListEnabledOIDC(ctx context.Context) ([]ProviderView, error) {
 
 // LDAPEnabled reports whether an enabled LDAP Provider exists (displayed on the login page).
 func (s *Service) LDAPEnabled(ctx context.Context) bool {
-	var count int64
-	_ = s.db.WithContext(ctx).Table(settingsmodel.Table(s.db, "identity_providers")).
-		Where("provider_kind = 'ldap' and enabled = true").Count(&count).Error
-	return count > 0
-}
-
-func (s *Service) providerExists(ctx context.Context, id int64) bool {
-	var count int64
-	_ = s.db.WithContext(ctx).Table(settingsmodel.Table(s.db, "identity_providers")).Where("id = ?", id).Count(&count).Error
-	return count > 0
+	return s.repo.LDAPEnabled(ctx)
 }
 
 func configHash(config json.RawMessage) string {

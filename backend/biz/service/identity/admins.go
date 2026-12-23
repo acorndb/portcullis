@@ -2,8 +2,6 @@ package identity
 
 import (
 	"context"
-
-	settingsmodel "github.com/acorndb/portcullis/backend/internal/models/settings"
 )
 
 // AdminUser is the minimal approver projection other domains freeze into their
@@ -18,11 +16,7 @@ type AdminUser struct {
 // (builtin admin or role=admin), ordered by creation time so the frozen actor
 // list is stable between submissions.
 func (s *Service) AdminUsers(ctx context.Context) ([]AdminUser, error) {
-	var rows []UserModel
-	err := s.db.WithContext(ctx).
-		Table(settingsmodel.Table(s.db, "users")).
-		Where("is_builtin_admin = ? or role = ?", true, "admin").
-		Order("created_at asc").Find(&rows).Error
+	rows, err := s.repo.ListAdminUsers(ctx)
 	if err != nil {
 		return nil, err
 	}

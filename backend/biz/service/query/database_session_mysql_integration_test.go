@@ -289,11 +289,11 @@ func TestDatabaseSessionMySQLRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc, err := NewServices(db, testkit.NewCrypter(t), recorder)
+	svc, err := NewServices(query.NewRepository(db), testkit.NewCrypter(t), recorder)
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc.MetadataDB = db
+	svc.MetadataDB = query.NewRepository(db)
 	svc.DatabaseMembers = alwaysMember{}
 	svc.UserDirectory = stubDirectory{}
 	svc.instance = "test-instance"

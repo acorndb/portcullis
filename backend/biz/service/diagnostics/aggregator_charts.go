@@ -136,11 +136,8 @@ func (s *Services) GetOverview(ctx context.Context, datasourceID int64, q Overvi
 		return nil, err
 	}
 
-	var snapshots []diagnostics.SQLDiagnosticsSnapshotModel
-	if err := s.DB.WithContext(ctx).
-		Where("datasource_id = ? and sampled_at >= ? and sampled_at <= ? and probe_state in ('ready', 'no_samples')", datasourceID, win.from, win.to).
-		Order("sampled_at asc, id asc").
-		Find(&snapshots).Error; err != nil {
+	snapshots, err := s.repo.ListReadySnapshots(ctx, datasourceID, win.from, win.to)
+	if err != nil {
 		return nil, err
 	}
 
@@ -154,28 +151,20 @@ func (s *Services) GetOverview(ctx context.Context, datasourceID int64, q Overvi
 				if win.now.After(win.to) {
 					win.to = win.now
 				}
-				_ = s.DB.WithContext(ctx).
-					Where("datasource_id = ? and sampled_at >= ? and sampled_at <= ? and probe_state in ('ready', 'no_samples')", datasourceID, win.from, win.to).
-					Order("sampled_at asc, id asc").
-					Find(&snapshots).Error
+				snapshots, _ = s.repo.ListReadySnapshots(ctx, datasourceID, win.from, win.to)
 			} else if refreshedCfg, cfgErr := s.ensureDiagnosticsConfigRow(ctx, datasourceID); cfgErr == nil {
 				cfg = refreshedCfg
 			}
 		}
 	}
 
-	var buckets []diagnostics.SQLDiagnosticsBucketMetricModel
-	if err := s.DB.WithContext(ctx).
-		Where("datasource_id = ? and bucket_end >= ? and bucket_end <= ?", datasourceID, win.from, win.to).
-		Order("bucket_end asc, id asc").
-		Find(&buckets).Error; err != nil {
+	buckets, err := s.repo.ListBuckets(ctx, datasourceID, win.from, win.to)
+	if err != nil {
 		return nil, err
 	}
 
-	var stmts []diagnostics.SQLDiagnosticsStatementModel
-	if err := s.DB.WithContext(ctx).
-		Where("datasource_id = ?", datasourceID).
-		Find(&stmts).Error; err != nil {
+	stmts, err := s.repo.ListStatementsByDatabase(ctx, datasourceID)
+	if err != nil {
 		return nil, err
 	}
 	stmtByID := make(map[int64]diagnostics.SQLDiagnosticsStatementModel, len(stmts))
@@ -193,10 +182,8 @@ func (s *Services) GetOverview(ctx context.Context, datasourceID int64, q Overvi
 	scatterPoints := buildOverviewScatterPoints(stmtRows)
 	heatmap := buildOverviewHeatmap(stmtRows[:topCount], snapshots, bucketBySnap, overallCoverage)
 
-	var baselineBuckets []diagnostics.SQLDiagnosticsBucketMetricModel
-	if err := s.DB.WithContext(ctx).
-		Where("datasource_id = ? and bucket_end >= ? and bucket_end < ?", datasourceID, win.compareFrom, win.compareTo).
-		Find(&baselineBuckets).Error; err != nil {
+	baselineBuckets, err := s.repo.ListBaselineBuckets(ctx, datasourceID, win.compareFrom, win.compareTo)
+	if err != nil {
 		return nil, err
 	}
 	baseByStmt, _ := aggregateBucketsByStatement(baselineBuckets, stmtByID)

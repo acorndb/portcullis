@@ -15,22 +15,10 @@ import (
 	"github.com/acorndb/portcullis/backend/internal/models/diagnostics"
 
 	"golang.org/x/sync/singleflight"
-	"gorm.io/gorm"
 )
 
 // DatabaseRow is a metadata projection of a diagnostics target read from the datasources table.
-type DatabaseRow struct {
-	ID                        int64   `gorm:"column:id"`
-	Name                      string  `gorm:"column:name"`
-	Engine                    string  `gorm:"column:engine"`
-	CompatibilityMode         string  `gorm:"column:compatibility_mode"`
-	DeploymentKind            string  `gorm:"column:deployment_kind"`
-	Host                      string  `gorm:"column:host"`
-	Port                      int     `gorm:"column:port"`
-	DatabaseName              *string `gorm:"column:database_name"`
-	ServerIdentityFingerprint *string `gorm:"column:server_identity_fingerprint"`
-	Enabled                   bool    `gorm:"column:enabled"`
-}
+type DatabaseRow = diagnostics.DatabaseRow
 
 // StatsCollectorBackend abstracts read-only native statistics probing, snapshots, on-demand templates, and single-table metadata reads on target databases.
 type StatsCollectorBackend interface {
@@ -43,30 +31,30 @@ type StatsCollectorBackend interface {
 
 // Services aggregates the application services for the SQL performance diagnostics diagnostics.
 type Services struct {
-	DB *gorm.DB
-	// MetadataDB is the MySQL database identity store used for datasource rows
-	// and read-only credentials. Nil falls back to DB for tests.
-	MetadataDB *gorm.DB
-	Crypter    *crypto.Crypter
-	Audit      *auditlog.Recorder
-	Collector  StatsCollectorBackend
-	HolderID   string
+	repo *diagnostics.Repository
+	// metadataRepo is the MySQL database identity store used for datasource rows
+	// and read-only credentials. Nil falls back to repo for tests.
+	metadataRepo *diagnostics.Repository
+	Crypter      *crypto.Crypter
+	Audit        *auditlog.Recorder
+	Collector    StatsCollectorBackend
+	HolderID     string
 }
 
 // SetMetadataDB points the datasource/credential reads at the MySQL metadata
-// store. Diagnostics storage uses DB, which is the same store in production.
-func (s *Services) SetMetadataDB(db *gorm.DB) {
-	s.MetadataDB = db
+// store. Diagnostics storage uses repo, which is the same store in production.
+func (s *Services) SetMetadataDB(repo *diagnostics.Repository) {
+	s.metadataRepo = repo
 	if c, ok := s.Collector.(*LiveStatsCollectorBackend); ok {
-		c.MetadataDB = db
+		c.metadataRepo = repo
 	}
 }
 
-func (s *Services) metadataDB() *gorm.DB {
-	if s.MetadataDB != nil {
-		return s.MetadataDB
+func (s *Services) metadataRepository() *diagnostics.Repository {
+	if s.metadataRepo != nil {
+		return s.metadataRepo
 	}
-	return s.DB
+	return s.repo
 }
 
 // sharedReadPoolEntry caches the per-datasource shared read-only connection pool (MaxOpenConns=2, satisfying the D5 <= 2 active diagnostics connection budget).
@@ -77,11 +65,11 @@ type sharedReadPoolEntry struct {
 
 // LiveStatsCollectorBackend reads native statistics using the datasource's configured query/review read-only credentials and a shared PurposePool.
 type LiveStatsCollectorBackend struct {
-	DB      *gorm.DB
+	repo    *diagnostics.Repository
 	Crypter *crypto.Crypter
-	// MetadataDB is the MySQL database identity store (t_databases and the
-	// t_database_* credential/TLS tables). Nil falls back to DB for tests.
-	MetadataDB *gorm.DB
+	// metadataRepo is the MySQL database identity store (t_databases and the
+	// t_database_* credential/TLS tables). Nil falls back to repo for tests.
+	metadataRepo *diagnostics.Repository
 
 	mu         sync.Mutex
 	closed     bool
@@ -100,184 +88,17 @@ func (s *Services) persistSnapshotAndBuckets(
 	sampledAt time.Time,
 	durationMS int,
 ) (*diagnostics.DiagnosticsSnapshotSummaryView, error) {
-	var anyReset bool
-	var snapshotID int64
-	var gapDetected bool
-
-	intervalSec := cfg.IntervalSeconds
-	if intervalSec <= 0 {
-		intervalSec = diagnostics.DefaultIntervalSeconds
-	}
-	bucketStart := sampledAt.Add(-time.Duration(intervalSec) * time.Second)
-	if cfg.LastCollectedAt != nil {
-		elapsed := sampledAt.Sub(*cfg.LastCollectedAt)
-		if elapsed > 0 && elapsed <= 3*time.Duration(intervalSec)*time.Second {
-			bucketStart = *cfg.LastCollectedAt
-		} else if elapsed > 3*time.Duration(intervalSec)*time.Second {
-			gapDetected = true
-		}
-	}
-
+	bucketStart, gapDetected := resolveSnapshotBucketWindow(cfg, sampledAt)
 	rows = mergeSnapshotStatRows(rows)
 
-	err := s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		snap := diagnostics.SQLDiagnosticsSnapshotModel{
-			DatabaseID: ds.ID, Engine: ds.Engine, TriggerKind: triggerKind, ProbeState: probeState,
-			TopN: cfg.TopN, StatementCount: len(rows), DurationMS: durationMS,
-			GapDetected: gapDetected, SampledAt: sampledAt, CreatedAt: sampledAt,
-		}
-		if err := tx.Create(&snap).Error; err != nil {
-			return err
-		}
-		snapshotID = snap.ID
-		var existingStmts []diagnostics.SQLDiagnosticsStatementModel
-		if err := tx.Where("datasource_id = ?", ds.ID).Find(&existingStmts).Error; err != nil {
-			return err
-		}
-		stmtMap := make(map[string]diagnostics.SQLDiagnosticsStatementModel, len(existingStmts))
-		for _, st := range existingStmts {
-			stmtMap[st.EngineFingerprint] = st
-		}
-
-		buckets := make([]diagnostics.SQLDiagnosticsBucketMetricModel, 0, len(rows))
-		for _, r := range rows {
-			prev, exists := stmtMap[r.EngineFingerprint]
-
-			if !exists {
-				stmt := diagnostics.SQLDiagnosticsStatementModel{
-					DatabaseID:                              ds.ID,
-					Engine:                                  ds.Engine,
-					EngineFingerprint:                       r.EngineFingerprint,
-					DatabaseOrSchema:                        r.DatabaseOrSchema,
-					TemplateStatus:                          "not_fetched",
-					LatestSnapshotID:                        &snapshotID,
-					LatestCallsTotal:                        r.CallsTotal,
-					LatestTotalExecTimeMS:                   r.TotalExecTimeMS,
-					LatestRowsExaminedOrSharedBlksReadTotal: r.RowsExaminedOrSharedBlksReadTotal,
-					LatestRowsSentOrRowsReturnedTotal:       r.RowsSentOrRowsReturnedTotal,
-					LatestLockTimeMSOrTempBlksWrittenTotal:  r.LockTimeMSOrTempBlksWrittenTotal,
-					LatestPlansTotal:                        r.PlansTotal,
-					LatestTotalPlanTimeMS:                   r.TotalPlanTimeMS,
-					LatestTempBlksReadTotal:                 r.TempBlksReadTotal,
-					LatestSharedBlksHitTotal:                r.SharedBlksHitTotal,
-					FirstSeenAt:                             sampledAt,
-					LastSeenAt:                              sampledAt,
-					Version:                                 1,
-					CreatedAt:                               sampledAt,
-					UpdatedAt:                               sampledAt,
-				}
-				if err := tx.Create(&stmt).Error; err != nil {
-					return err
-				}
-				stmtID := stmt.ID
-				avgMS := 0.0
-				if r.CallsTotal > 0 {
-					avgMS = r.TotalExecTimeMS / float64(r.CallsTotal)
-				}
-				buckets = append(buckets, diagnostics.SQLDiagnosticsBucketMetricModel{
-					DatabaseID:                        ds.ID,
-					StatementID:                       stmtID,
-					SnapshotID:                        snapshotID,
-					BucketStart:                       bucketStart,
-					BucketEnd:                         sampledAt,
-					CoverageMode:                      "cumulative_only",
-					CallsTotal:                        r.CallsTotal,
-					TotalExecTimeMS:                   r.TotalExecTimeMS,
-					RowsExaminedOrSharedBlksReadTotal: r.RowsExaminedOrSharedBlksReadTotal,
-					RowsSentOrRowsReturnedTotal:       r.RowsSentOrRowsReturnedTotal,
-					LockTimeMSOrTempBlksWrittenTotal:  r.LockTimeMSOrTempBlksWrittenTotal,
-					DeltaCalls:                        0,
-					DeltaExecTimeMS:                   0,
-					AvgExecTimeMS:                     avgMS,
-					DeltaRowsExaminedOrSharedBlksRead: 0,
-					DeltaRowsSentOrRowsReturned:       0,
-					DeltaLockTimeMSOrTempBlksWritten:  0,
-					ResetDetected:                     false,
-					FirstObserved:                     true,
-					CreatedAt:                         sampledAt,
-				})
-				continue
-			}
-
-			delta := computeBucketDelta(r, prev, gapDetected)
-			if delta.reset {
-				anyReset = true
-			}
-
-			if err := tx.Model(&diagnostics.SQLDiagnosticsStatementModel{}).
-				Where("id = ?", prev.ID).
-				Updates(map[string]any{
-					"latest_snapshot_id":                             &snapshotID,
-					"latest_calls_total":                             r.CallsTotal,
-					"latest_total_exec_time_ms":                      r.TotalExecTimeMS,
-					"latest_rows_examined_or_shared_blks_read_total": r.RowsExaminedOrSharedBlksReadTotal,
-					"latest_rows_sent_or_rows_returned_total":        r.RowsSentOrRowsReturnedTotal,
-					"latest_lock_time_ms_or_temp_blks_written_total": r.LockTimeMSOrTempBlksWrittenTotal,
-					"latest_plans_total":                             r.PlansTotal,
-					"latest_total_plan_time_ms":                      r.TotalPlanTimeMS,
-					"latest_temp_blks_read_total":                    r.TempBlksReadTotal,
-					"latest_shared_blks_hit_total":                   r.SharedBlksHitTotal,
-					"last_seen_at":                                   sampledAt,
-					"version":                                        gorm.Expr("version + 1"),
-					"updated_at":                                     sampledAt,
-				}).Error; err != nil {
-				return err
-			}
-
-			buckets = append(buckets, diagnostics.SQLDiagnosticsBucketMetricModel{
-				DatabaseID:                        ds.ID,
-				StatementID:                       prev.ID,
-				SnapshotID:                        snapshotID,
-				BucketStart:                       bucketStart,
-				BucketEnd:                         sampledAt,
-				CoverageMode:                      delta.coverageMode,
-				CallsTotal:                        r.CallsTotal,
-				TotalExecTimeMS:                   r.TotalExecTimeMS,
-				RowsExaminedOrSharedBlksReadTotal: r.RowsExaminedOrSharedBlksReadTotal,
-				RowsSentOrRowsReturnedTotal:       r.RowsSentOrRowsReturnedTotal,
-				LockTimeMSOrTempBlksWrittenTotal:  r.LockTimeMSOrTempBlksWrittenTotal,
-				DeltaCalls:                        delta.calls,
-				DeltaExecTimeMS:                   delta.execMS,
-				AvgExecTimeMS:                     delta.avgMS,
-				DeltaRowsExaminedOrSharedBlksRead: delta.rowsExamined,
-				DeltaRowsSentOrRowsReturned:       delta.rowsSent,
-				DeltaLockTimeMSOrTempBlksWritten:  delta.lockOrTemp,
-				DeltaPlans:                        delta.plans,
-				DeltaPlanTimeMS:                   delta.planMS,
-				DeltaTempBlksRead:                 delta.tempRead,
-				DeltaSharedBlksHit:                delta.sharedHit,
-				ResetDetected:                     delta.reset,
-				FirstObserved:                     false,
-				CreatedAt:                         sampledAt,
-			})
-		}
-
-		if err := tx.Model(&snap).Update("reset_detected", anyReset).Error; err != nil {
-			return err
-		}
-		if len(buckets) > 0 {
-			if err := tx.Create(&buckets).Error; err != nil {
-				return err
-			}
-		}
-
-		cfgUpdates := map[string]any{
-			"state":                      "active",
-			"last_probe_state":           probeState,
-			"last_probe_at":              sampledAt,
-			"last_collected_at":          sampledAt,
-			"effective_interval_seconds": cfg.IntervalSeconds,
-			"consecutive_failures":       0,
-			"paused_reason":              nil,
-			"version":                    gorm.Expr("version + 1"),
-			"updated_at":                 sampledAt,
-		}
-		if triggerKind == "manual" {
-			cfgUpdates["last_manual_snapshot_at"] = sampledAt
-		}
-		return tx.Model(&diagnostics.DatabaseDiagnosticsConfigModel{}).
-			Where("id = ?", cfg.ID).
-			Updates(cfgUpdates).Error
+	var snapshotID int64
+	var anyReset bool
+	err := s.repo.Transaction(ctx, func(tx *diagnostics.Tx) error {
+		var txErr error
+		snapshotID, anyReset, txErr = s.persistSnapshotTx(
+			ctx, tx, ds, cfg, triggerKind, probeState, rows, bucketStart, sampledAt, durationMS, gapDetected,
+		)
+		return txErr
 	})
 	if err != nil {
 		return nil, err
@@ -294,6 +115,220 @@ func (s *Services) persistSnapshotAndBuckets(
 		GapDetected:    gapDetected,
 		SampledAt:      sampledAt,
 	}, nil
+}
+
+// resolveSnapshotBucketWindow derives the bucket start and gap flag from the collection cadence.
+func resolveSnapshotBucketWindow(cfg *diagnostics.DatabaseDiagnosticsConfigModel, sampledAt time.Time) (time.Time, bool) {
+	intervalSec := cfg.IntervalSeconds
+	if intervalSec <= 0 {
+		intervalSec = diagnostics.DefaultIntervalSeconds
+	}
+	bucketStart := sampledAt.Add(-time.Duration(intervalSec) * time.Second)
+	if cfg.LastCollectedAt == nil {
+		return bucketStart, false
+	}
+	elapsed := sampledAt.Sub(*cfg.LastCollectedAt)
+	if elapsed > 3*time.Duration(intervalSec)*time.Second {
+		return bucketStart, true
+	}
+	if elapsed > 0 {
+		return *cfg.LastCollectedAt, false
+	}
+	return bucketStart, false
+}
+
+// persistSnapshotTx persists the snapshot, statement upserts, bucket metrics and success marker in one transaction.
+func (s *Services) persistSnapshotTx(
+	ctx context.Context,
+	tx *diagnostics.Tx,
+	ds *DatabaseRow,
+	cfg *diagnostics.DatabaseDiagnosticsConfigModel,
+	triggerKind string,
+	probeState string,
+	rows []database.NativeStatementStatRow,
+	bucketStart time.Time,
+	sampledAt time.Time,
+	durationMS int,
+	gapDetected bool,
+) (int64, bool, error) {
+	snap := diagnostics.SQLDiagnosticsSnapshotModel{
+		DatabaseID: ds.ID, Engine: ds.Engine, TriggerKind: triggerKind, ProbeState: probeState,
+		TopN: cfg.TopN, StatementCount: len(rows), DurationMS: durationMS,
+		GapDetected: gapDetected, SampledAt: sampledAt, CreatedAt: sampledAt,
+	}
+	if err := tx.CreateSnapshot(ctx, &snap); err != nil {
+		return 0, false, err
+	}
+	snapshotID := snap.ID
+	stmtMap, err := statementsByFingerprint(ctx, tx, ds.ID)
+	if err != nil {
+		return 0, false, err
+	}
+
+	var anyReset bool
+	buckets := make([]diagnostics.SQLDiagnosticsBucketMetricModel, 0, len(rows))
+	for _, r := range rows {
+		prev, exists := stmtMap[r.EngineFingerprint]
+		if !exists {
+			bucket, err := createFirstObservedStatement(ctx, tx, ds, r, snapshotID, bucketStart, sampledAt)
+			if err != nil {
+				return 0, false, err
+			}
+			buckets = append(buckets, bucket)
+			continue
+		}
+		delta := computeBucketDelta(r, prev, gapDetected)
+		if delta.reset {
+			anyReset = true
+		}
+		if err := tx.UpdateStatementLatest(ctx, prev.ID, statementLatestUpdate(r, snapshotID, sampledAt)); err != nil {
+			return 0, false, err
+		}
+		buckets = append(buckets, existingStatementBucket(ds, prev.ID, snapshotID, r, delta, bucketStart, sampledAt))
+	}
+
+	if err := tx.UpdateSnapshotResetDetected(ctx, snapshotID, anyReset); err != nil {
+		return 0, false, err
+	}
+	if err := tx.CreateBucketMetrics(ctx, buckets); err != nil {
+		return 0, false, err
+	}
+	if err := tx.MarkCollectionSuccess(ctx, cfg.ID, diagnostics.SnapshotSuccessUpdate{
+		ProbeState:               probeState,
+		SampledAt:                sampledAt,
+		EffectiveIntervalSeconds: cfg.IntervalSeconds,
+		Manual:                   triggerKind == "manual",
+	}); err != nil {
+		return 0, false, err
+	}
+	return snapshotID, anyReset, nil
+}
+
+func statementsByFingerprint(ctx context.Context, tx *diagnostics.Tx, databaseID int64) (map[string]diagnostics.SQLDiagnosticsStatementModel, error) {
+	existingStmts, err := tx.ListStatementsByDatabase(ctx, databaseID)
+	if err != nil {
+		return nil, err
+	}
+	stmtMap := make(map[string]diagnostics.SQLDiagnosticsStatementModel, len(existingStmts))
+	for _, st := range existingStmts {
+		stmtMap[st.EngineFingerprint] = st
+	}
+	return stmtMap, nil
+}
+
+func statementLatestUpdate(r database.NativeStatementStatRow, snapshotID int64, sampledAt time.Time) diagnostics.StatementLatestUpdate {
+	return diagnostics.StatementLatestUpdate{
+		SnapshotID:                        snapshotID,
+		CallsTotal:                        r.CallsTotal,
+		TotalExecTimeMS:                   r.TotalExecTimeMS,
+		RowsExaminedOrSharedBlksReadTotal: r.RowsExaminedOrSharedBlksReadTotal,
+		RowsSentOrRowsReturnedTotal:       r.RowsSentOrRowsReturnedTotal,
+		LockTimeMSOrTempBlksWrittenTotal:  r.LockTimeMSOrTempBlksWrittenTotal,
+		PlansTotal:                        r.PlansTotal,
+		TotalPlanTimeMS:                   r.TotalPlanTimeMS,
+		TempBlksReadTotal:                 r.TempBlksReadTotal,
+		SharedBlksHitTotal:                r.SharedBlksHitTotal,
+		LastSeenAt:                        sampledAt,
+	}
+}
+
+func createFirstObservedStatement(
+	ctx context.Context,
+	tx *diagnostics.Tx,
+	ds *DatabaseRow,
+	r database.NativeStatementStatRow,
+	snapshotID int64,
+	bucketStart time.Time,
+	sampledAt time.Time,
+) (diagnostics.SQLDiagnosticsBucketMetricModel, error) {
+	stmt := diagnostics.SQLDiagnosticsStatementModel{
+		DatabaseID:                              ds.ID,
+		Engine:                                  ds.Engine,
+		EngineFingerprint:                       r.EngineFingerprint,
+		DatabaseOrSchema:                        r.DatabaseOrSchema,
+		TemplateStatus:                          "not_fetched",
+		LatestSnapshotID:                        &snapshotID,
+		LatestCallsTotal:                        r.CallsTotal,
+		LatestTotalExecTimeMS:                   r.TotalExecTimeMS,
+		LatestRowsExaminedOrSharedBlksReadTotal: r.RowsExaminedOrSharedBlksReadTotal,
+		LatestRowsSentOrRowsReturnedTotal:       r.RowsSentOrRowsReturnedTotal,
+		LatestLockTimeMSOrTempBlksWrittenTotal:  r.LockTimeMSOrTempBlksWrittenTotal,
+		LatestPlansTotal:                        r.PlansTotal,
+		LatestTotalPlanTimeMS:                   r.TotalPlanTimeMS,
+		LatestTempBlksReadTotal:                 r.TempBlksReadTotal,
+		LatestSharedBlksHitTotal:                r.SharedBlksHitTotal,
+		FirstSeenAt:                             sampledAt,
+		LastSeenAt:                              sampledAt,
+		Version:                                 1,
+		CreatedAt:                               sampledAt,
+		UpdatedAt:                               sampledAt,
+	}
+	if err := tx.CreateStatement(ctx, &stmt); err != nil {
+		return diagnostics.SQLDiagnosticsBucketMetricModel{}, err
+	}
+	avgMS := 0.0
+	if r.CallsTotal > 0 {
+		avgMS = r.TotalExecTimeMS / float64(r.CallsTotal)
+	}
+	return diagnostics.SQLDiagnosticsBucketMetricModel{
+		DatabaseID:                        ds.ID,
+		StatementID:                       stmt.ID,
+		SnapshotID:                        snapshotID,
+		BucketStart:                       bucketStart,
+		BucketEnd:                         sampledAt,
+		CoverageMode:                      "cumulative_only",
+		CallsTotal:                        r.CallsTotal,
+		TotalExecTimeMS:                   r.TotalExecTimeMS,
+		RowsExaminedOrSharedBlksReadTotal: r.RowsExaminedOrSharedBlksReadTotal,
+		RowsSentOrRowsReturnedTotal:       r.RowsSentOrRowsReturnedTotal,
+		LockTimeMSOrTempBlksWrittenTotal:  r.LockTimeMSOrTempBlksWrittenTotal,
+		DeltaCalls:                        0,
+		DeltaExecTimeMS:                   0,
+		AvgExecTimeMS:                     avgMS,
+		DeltaRowsExaminedOrSharedBlksRead: 0,
+		DeltaRowsSentOrRowsReturned:       0,
+		DeltaLockTimeMSOrTempBlksWritten:  0,
+		ResetDetected:                     false,
+		FirstObserved:                     true,
+		CreatedAt:                         sampledAt,
+	}, nil
+}
+
+func existingStatementBucket(
+	ds *DatabaseRow,
+	stmtID int64,
+	snapshotID int64,
+	r database.NativeStatementStatRow,
+	delta bucketDeltaResult,
+	bucketStart time.Time,
+	sampledAt time.Time,
+) diagnostics.SQLDiagnosticsBucketMetricModel {
+	return diagnostics.SQLDiagnosticsBucketMetricModel{
+		DatabaseID:                        ds.ID,
+		StatementID:                       stmtID,
+		SnapshotID:                        snapshotID,
+		BucketStart:                       bucketStart,
+		BucketEnd:                         sampledAt,
+		CoverageMode:                      delta.coverageMode,
+		CallsTotal:                        r.CallsTotal,
+		TotalExecTimeMS:                   r.TotalExecTimeMS,
+		RowsExaminedOrSharedBlksReadTotal: r.RowsExaminedOrSharedBlksReadTotal,
+		RowsSentOrRowsReturnedTotal:       r.RowsSentOrRowsReturnedTotal,
+		LockTimeMSOrTempBlksWrittenTotal:  r.LockTimeMSOrTempBlksWrittenTotal,
+		DeltaCalls:                        delta.calls,
+		DeltaExecTimeMS:                   delta.execMS,
+		AvgExecTimeMS:                     delta.avgMS,
+		DeltaRowsExaminedOrSharedBlksRead: delta.rowsExamined,
+		DeltaRowsSentOrRowsReturned:       delta.rowsSent,
+		DeltaLockTimeMSOrTempBlksWritten:  delta.lockOrTemp,
+		DeltaPlans:                        delta.plans,
+		DeltaPlanTimeMS:                   delta.planMS,
+		DeltaTempBlksRead:                 delta.tempRead,
+		DeltaSharedBlksHit:                delta.sharedHit,
+		ResetDetected:                     delta.reset,
+		FirstObserved:                     false,
+		CreatedAt:                         sampledAt,
+	}
 }
 
 type bucketDeltaResult struct {

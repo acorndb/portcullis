@@ -11,8 +11,6 @@ import (
 	"strconv"
 	"time"
 
-	"gorm.io/gorm"
-
 	"github.com/acorndb/portcullis/backend/biz/service/database"
 	"github.com/acorndb/portcullis/backend/internal/crypto"
 	bizerr "github.com/acorndb/portcullis/backend/internal/errors"
@@ -64,8 +62,7 @@ func (s *Services) EnsureDatabaseSession(ctx context.Context, in DatabaseSession
 	}
 	if existing, ok := s.activeDatabaseSession(ctx, in.Actor.UserID, in.DatabaseID); ok {
 		if _, uerr := s.ensureSessionUsable(ctx, existing.ID); uerr == nil {
-			_ = s.DB.WithContext(ctx).Exec(
-				`update t_query_sessions set last_seen_at = ? where id = ?`, s.now(), existing.ID)
+			_ = s.DB.TouchSessionLastSeen(ctx, existing.ID, s.now())
 			return s.sessionViewLocked(ctx, s.DB, existing), nil
 		}
 	}
@@ -99,32 +96,28 @@ func (s *Services) createDatabaseSession(ctx context.Context, in DatabaseSession
 		CanExport:            in.CanExport,
 	}
 	var view *SessionView
-	txErr := s.serializable(ctx, func(tx *gorm.DB) error {
+	txErr := s.serializable(ctx, func(tx *query.Tx) error {
 		// A concurrent request may have created the session first; reuse it.
-		var concurrent query.QuerySessionModel
-		err := tx.WithContext(ctx).
-			Where("user_id_snapshot = ? and database_id = ? and state = ?",
-				in.Actor.UserID, in.DatabaseID, string(query.SessionActive)).
-			Order("created_at desc").First(&concurrent).Error
+		concurrent, err := tx.ActiveSessionByCreatedAt(ctx, in.Actor.UserID, in.DatabaseID)
 		if err == nil {
-			view = s.sessionViewLocked(ctx, tx, &concurrent)
+			view = s.sessionViewLocked(ctx, tx, concurrent)
 			return nil
 		}
-		if !errors.Is(err, gorm.ErrRecordNotFound) {
+		if !errors.Is(err, query.ErrNotFound) {
 			return err
 		}
-		if err := tx.WithContext(ctx).Create(row).Error; err != nil {
+		if err := tx.CreateSession(ctx, row); err != nil {
 			return err
 		}
 		capRow.SessionID = row.ID
-		if err := tx.WithContext(ctx).Create(capRow).Error; err != nil {
+		if err := tx.CreateSessionCapability(ctx, capRow); err != nil {
 			return err
 		}
 		if err := s.emitQueryEvent(ctx, tx, EventSessionOpened, "query-sessions/"+strconv.FormatInt(row.ID, 10), in.Actor,
 			map[string]any{"session_id": row.ID, "database_id": in.DatabaseID, "scope": "database"}); err != nil {
 			return err
 		}
-		if err := s.Recorder.Audit(ctx, tx, auditInput(in.Actor, "query_session.opened",
+		if err := s.Recorder.Audit(ctx, tx.DB(), auditInput(in.Actor, "query_session.opened",
 			"query_sessions", row.ID, "open", "succeeded")); err != nil {
 			return err
 		}
@@ -161,15 +154,11 @@ func (s *Services) loadDatabaseForSession(ctx context.Context, databaseID int64)
 }
 
 func (s *Services) activeDatabaseSession(ctx context.Context, userID, databaseID int64) (*query.QuerySessionModel, bool) {
-	var row query.QuerySessionModel
-	err := s.DB.WithContext(ctx).
-		Where("user_id_snapshot = ? and database_id = ? and state = ?",
-			userID, databaseID, string(query.SessionActive)).
-		Order("last_seen_at desc").First(&row).Error
+	row, err := s.DB.ActiveSessionByLastSeen(ctx, userID, databaseID)
 	if err != nil {
 		return nil, false
 	}
-	return &row, true
+	return row, true
 }
 
 // databaseQueryAllowed is the database-first authorization decision: an active
@@ -185,10 +174,8 @@ func (s *Services) databaseQueryAllowed(ctx context.Context, userID, databaseID 
 			return true, nil
 		}
 	}
-	var creator int64
-	if err := s.metadataDB().WithContext(ctx).Raw(
-		`select coalesce(created_by_user_id, 0) from t_databases where id = ?`, databaseID).
-		Scan(&creator).Error; err != nil {
+	creator, err := s.metadataDB().DatabaseCreatedBy(ctx, databaseID)
+	if err != nil {
 		return false, err
 	}
 	if creator != 0 && creator == userID {
@@ -215,20 +202,8 @@ type ExecutionSummaryView struct {
 func (s *Services) ListDatabaseExecutions(ctx context.Context, actor Actor, databaseID int64,
 	limit int, after string) ([]ExecutionSummaryView, *string, error) {
 	limit = pagination.ClampLimit(limit, 50, 200)
-	q := s.DB.WithContext(ctx).Table("t_query_executions e").
-		Select("e.*").
-		Joins("join t_query_sessions s on s.id = e.session_id").
-		Where("e.user_id_snapshot = ? and s.database_id is not null", actor.UserID)
-	if databaseID != 0 {
-		q = q.Where("s.database_id = ?", databaseID)
-	}
-	if after != "" {
-		q = q.Where(`(e.created_at, e.id) < (
-			select created_at, id from t_query_executions where id = ? and user_id_snapshot = ?)`,
-			after, actor.UserID)
-	}
-	var rows []query.QueryExecutionModel
-	if err := q.Order("e.created_at desc, e.id desc").Limit(limit + 1).Find(&rows).Error; err != nil {
+	rows, err := s.DB.ListDatabaseExecutions(ctx, actor.UserID, databaseID, limit, after)
+	if err != nil {
 		return nil, nil, err
 	}
 	var next *string
@@ -277,9 +252,9 @@ func (s *Services) openExecutionSQL(row *query.QueryExecutionModel) (string, err
 // cursors are closed immediately and a still-running row is finalized as
 // cancelled. Cancelling a finished execution is a no-op returning its state.
 func (s *Services) CancelExecution(ctx context.Context, actor Actor, databaseID, executionID int64) (string, error) {
-	var row query.QueryExecutionModel
-	if err := s.DB.WithContext(ctx).Where("id = ?", executionID).First(&row).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
+	row, err := s.DB.FindExecution(ctx, executionID)
+	if err != nil {
+		if errors.Is(err, query.ErrNotFound) {
 			return "", bizerr.NotFound()
 		}
 		return "", err
@@ -295,16 +270,11 @@ func (s *Services) CancelExecution(ctx context.Context, actor Actor, databaseID,
 	}
 	s.terminateExecutionCursor(ctx, executionID)
 	now := s.now()
-	res := s.DB.WithContext(ctx).Exec(`
-		update t_query_executions set state = 'cancelled',
-		    business_err_code = 4006, failure_name = 'QUERY_EXECUTION_CANCELLED',
-		    finished_at = ?,
-		    elapsed_ms = greatest(0, timestampdiff(microsecond, created_at, ?) div 1000)
-		where id = ? and state = 'running'`, now, now, executionID)
-	if res.Error != nil {
-		return "", res.Error
+	rowsAffected, err := s.DB.CancelRunningExecution(ctx, executionID, now)
+	if err != nil {
+		return "", err
 	}
-	if res.RowsAffected == 1 {
+	if rowsAffected == 1 {
 		_ = s.Recorder.NotifyRealtime(ctx, nil, EventExecFailed,
 			"query-executions/"+strconv.FormatInt(executionID, 10), "cancelled", systemAuditActor)
 		_ = s.Recorder.Audit(ctx, nil, auditInput(actor, "query.execution_cancelled",

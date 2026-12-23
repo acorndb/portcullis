@@ -152,51 +152,9 @@ func verifyArgon2idCtx(ctx context.Context, password, stored string) (bool, erro
 	if len(parts) != 6 || parts[1] != "argon2id" || parts[2] != "v=19" {
 		return false, fmt.Errorf("identity: malformed argon2id hash")
 	}
-	var m, t uint32
-	var p uint8
-	var seenM, seenT, seenP bool
-	for _, kv := range strings.Split(parts[3], ",") {
-		fields := strings.SplitN(kv, "=", 2)
-		if len(fields) != 2 {
-			return false, fmt.Errorf("identity: malformed argon2id parameters")
-		}
-		switch fields[0] {
-		case "m":
-			if seenM {
-				return false, fmt.Errorf("identity: malformed argon2id parameters")
-			}
-			n, err := strconv.ParseUint(fields[1], 10, 32)
-			if err != nil {
-				return false, fmt.Errorf("identity: malformed argon2id parameters")
-			}
-			m = uint32(n)
-			seenM = true
-		case "t":
-			if seenT {
-				return false, fmt.Errorf("identity: malformed argon2id parameters")
-			}
-			n, err := strconv.ParseUint(fields[1], 10, 32)
-			if err != nil {
-				return false, fmt.Errorf("identity: malformed argon2id parameters")
-			}
-			t = uint32(n)
-			seenT = true
-		case "p":
-			if seenP {
-				return false, fmt.Errorf("identity: malformed argon2id parameters")
-			}
-			n, err := strconv.ParseUint(fields[1], 10, 8)
-			if err != nil {
-				return false, fmt.Errorf("identity: malformed argon2id parameters")
-			}
-			p = uint8(n)
-			seenP = true
-		default:
-			return false, fmt.Errorf("identity: malformed argon2id parameters")
-		}
-	}
-	if m == 0 || t == 0 || p == 0 {
-		return false, fmt.Errorf("identity: malformed argon2id parameters")
+	m, t, p, err := parseArgon2idParams(parts[3])
+	if err != nil {
+		return false, err
 	}
 	salt, err := base64.RawStdEncoding.DecodeString(parts[4])
 	if err != nil || len(salt) == 0 {
@@ -220,6 +178,54 @@ func verifyArgon2idCtx(ctx context.Context, password, stored string) (bool, erro
 		return false, nil
 	}
 	return true, nil
+}
+
+// parseArgon2idParams parses the "m=<mem>,t=<time>,p=<parallelism>" hash segment.
+func parseArgon2idParams(raw string) (uint32, uint32, uint8, error) {
+	var m, t uint32
+	var p uint8
+	var seenM, seenT, seenP bool
+	for _, kv := range strings.Split(raw, ",") {
+		fields := strings.SplitN(kv, "=", 2)
+		if len(fields) != 2 {
+			return 0, 0, 0, fmt.Errorf("identity: malformed argon2id parameters")
+		}
+		switch fields[0] {
+		case "m":
+			if seenM {
+				return 0, 0, 0, fmt.Errorf("identity: malformed argon2id parameters")
+			}
+			n, err := strconv.ParseUint(fields[1], 10, 32)
+			if err != nil {
+				return 0, 0, 0, fmt.Errorf("identity: malformed argon2id parameters")
+			}
+			m, seenM = uint32(n), true
+		case "t":
+			if seenT {
+				return 0, 0, 0, fmt.Errorf("identity: malformed argon2id parameters")
+			}
+			n, err := strconv.ParseUint(fields[1], 10, 32)
+			if err != nil {
+				return 0, 0, 0, fmt.Errorf("identity: malformed argon2id parameters")
+			}
+			t, seenT = uint32(n), true
+		case "p":
+			if seenP {
+				return 0, 0, 0, fmt.Errorf("identity: malformed argon2id parameters")
+			}
+			n, err := strconv.ParseUint(fields[1], 10, 8)
+			if err != nil {
+				return 0, 0, 0, fmt.Errorf("identity: malformed argon2id parameters")
+			}
+			p, seenP = uint8(n), true
+		default:
+			return 0, 0, 0, fmt.Errorf("identity: malformed argon2id parameters")
+		}
+	}
+	if m == 0 || t == 0 || p == 0 {
+		return 0, 0, 0, fmt.Errorf("identity: malformed argon2id parameters")
+	}
+	return m, t, p, nil
 }
 
 // verifyDjangoPBKDF2 verifies a Django-formatted hash (pbkdf2_sha256$iter$salt_b64$hash_b64).

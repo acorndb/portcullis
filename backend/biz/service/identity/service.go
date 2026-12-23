@@ -4,20 +4,16 @@ package identity
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 	"sync"
 	"time"
 
-	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
-
 	"github.com/acorndb/portcullis/backend/internal/authorization/auditlog"
 	"github.com/acorndb/portcullis/backend/internal/crypto"
 	bizerr "github.com/acorndb/portcullis/backend/internal/errors"
-	settingsmodel "github.com/acorndb/portcullis/backend/internal/models/settings"
+	identitymodel "github.com/acorndb/portcullis/backend/internal/models/identity"
 	"github.com/acorndb/portcullis/backend/pkg/dbtx"
 	"github.com/acorndb/portcullis/backend/pkg/ptr"
 )
@@ -45,7 +41,7 @@ type RequestMeta struct {
 
 // Service is the identity application service.
 type Service struct {
-	db            *gorm.DB
+	repo          *identitymodel.Repo
 	sessions      *SessionStore
 	crypter       *crypto.Crypter
 	audit         *auditlog.Recorder
@@ -78,11 +74,11 @@ const DefaultSessionTTL = 12 * time.Hour
 
 // NewService constructs the identity service. crypter is required only when reading or writing
 // Provider Secrets (and may be nil in CLI password reset flows).
-func NewService(db *gorm.DB, sessions *SessionStore, crypter *crypto.Crypter, audit *auditlog.Recorder) (*Service, error) {
-	if db == nil || sessions == nil || audit == nil {
+func NewService(repo *identitymodel.Repo, sessions *SessionStore, crypter *crypto.Crypter, audit *auditlog.Recorder) (*Service, error) {
+	if repo == nil || repo.IsNil() || sessions == nil || audit == nil {
 		return nil, errors.New("identity: nil dependency")
 	}
-	return &Service{db: db, sessions: sessions, crypter: crypter, audit: audit, limit: newLoginRateLimiter()}, nil
+	return &Service{repo: repo, sessions: sessions, crypter: crypter, audit: audit, limit: newLoginRateLimiter()}, nil
 }
 
 // Recorder returns the attached auditlog.Recorder.
@@ -260,10 +256,8 @@ func (s *Service) LoginLocal(ctx context.Context, username, password string, met
 	if !s.limit.allowLogin(key, ipKey) {
 		return nil, ErrRateLimited
 	}
-	var user UserModel
-	err := s.db.WithContext(ctx).Table(settingsmodel.Table(s.db, "users")).
-		Where("lower(username) = lower(?)", username).First(&user).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
+	user, err := s.repo.FindUserByUsernameCI(ctx, username)
+	if errors.Is(err, identitymodel.ErrNotFound) {
 		// Constant-time path: perform a dummy password verification before rejecting so account existence is indistinguishable.
 		if _, _, verr := VerifyPasswordCtx(ctx, password, "$argon2id$v=19$m=65536,t=3,p=2$AAAAAAAAAAAAAAAAAAAAAA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"); errors.Is(verr, ErrPasswordHashBusy) {
 			s.limit.loginCapacityUndo(key, ipKey)
@@ -275,7 +269,7 @@ func (s *Service) LoginLocal(ctx context.Context, username, password string, met
 		return nil, err
 	}
 	if user.IsBuiltinAdmin {
-		if err := s.adminLocalLogin(ctx, &user, password, meta); err != nil {
+		if err := s.adminLocalLogin(ctx, user, password, meta); err != nil {
 			if errors.Is(err, ErrPasswordHashBusy) {
 				s.limit.loginCapacityUndo(key, ipKey)
 				return nil, ErrRateLimited
@@ -294,7 +288,7 @@ func (s *Service) LoginLocal(ctx context.Context, username, password string, met
 			return nil, bizerr.ErrInvalidCredentials
 		}
 		s.limit.loginSuccess(key, ipKey)
-		if err := s.upgradeHashIfNeeded(ctx, &user, password, upgrade); err != nil {
+		if err := s.upgradeHashIfNeeded(ctx, user, password, upgrade); err != nil {
 			return nil, err
 		}
 		s.auditLogin(ctx, "user", &user.ID, user.Username, "login_local", "succeeded", meta)
@@ -308,15 +302,12 @@ func (s *Service) LoginLocal(ctx context.Context, username, password string, met
 // returned after the transaction commits rather than as closure errors that would trigger a rollback.
 func (s *Service) adminLocalLogin(ctx context.Context, user *UserModel, password string, meta RequestMeta) error {
 	var bizErr error
-	txErr := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	txErr := s.repo.Transaction(ctx, func(tx *identitymodel.Tx) error {
 		bizErr = nil
-		var sec AdminLoginSecurityModel
-		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
-			Table(settingsmodel.Table(tx, "admin_login_security")).
-			Where("user_id = ?", user.ID).First(&sec).Error
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			sec = AdminLoginSecurityModel{UserID: user.ID, FailedAttempts: 0, UpdatedAt: time.Now().UTC()}
-			if err := tx.Table(settingsmodel.Table(tx, "admin_login_security")).Create(&sec).Error; err != nil {
+		sec, err := tx.LockAdminLoginSecurity(ctx, user.ID)
+		if errors.Is(err, identitymodel.ErrNotFound) {
+			sec = &AdminLoginSecurityModel{UserID: user.ID, FailedAttempts: 0, UpdatedAt: time.Now().UTC()}
+			if err := tx.CreateAdminLoginSecurity(ctx, sec); err != nil {
 				return err
 			}
 		} else if err != nil {
@@ -342,22 +333,14 @@ func (s *Service) adminLocalLogin(ctx context.Context, user *UserModel, password
 			} else {
 				s.auditLoginTx(ctx, "user", &user.ID, user.Username, "admin_login_failed", "failed", meta)
 			}
-			if err := tx.Table(settingsmodel.Table(tx, "admin_login_security")).
-				Where("user_id = ?", sec.UserID).
-				Updates(map[string]any{
-					"failed_attempts": sec.FailedAttempts,
-					"locked_at":       sec.LockedAt,
-					"updated_at":      sec.UpdatedAt,
-				}).Error; err != nil {
+			if err := tx.UpdateAdminLoginSecurityAttempts(ctx, sec.UserID, sec.FailedAttempts, sec.LockedAt, sec.UpdatedAt); err != nil {
 				return err
 			}
 			bizErr = bizerr.ErrInvalidCredentials
 			return nil
 		}
 		// Reset failure counter upon successful login.
-		if err := tx.Table(settingsmodel.Table(tx, "admin_login_security")).
-			Where("user_id = ?", user.ID).
-			Updates(map[string]any{"failed_attempts": 0, "locked_at": nil, "updated_at": time.Now().UTC()}).Error; err != nil {
+		if err := tx.ResetAdminLoginSecurity(ctx, user.ID, time.Now().UTC()); err != nil {
 			return err
 		}
 		if err := s.upgradeHashIfNeeded(ctx, user, password, upgrade); err != nil {
@@ -381,9 +364,7 @@ func (s *Service) upgradeHashIfNeeded(ctx context.Context, user *UserModel, pass
 	if err != nil {
 		return err
 	}
-	return s.db.WithContext(ctx).Table(settingsmodel.Table(s.db, "users")).
-		Where("id = ?", user.ID).
-		Update("password_hash", hash).Error
+	return s.repo.UpdateUserPasswordHash(ctx, user.ID, hash)
 }
 
 func (s *Service) issue(ctx context.Context, userID int64) (*IssuedSession, error) {
@@ -437,24 +418,7 @@ func (s *Service) Register(ctx context.Context, username, displayName, email, pa
 
 // RegistrationEnabled reads the registration switch in the general namespace; defaults to false.
 func (s *Service) RegistrationEnabled(ctx context.Context) (bool, error) {
-	var row struct {
-		Settings []byte `gorm:"column:settings"`
-	}
-	err := s.db.WithContext(ctx).Table(settingsmodel.Table(s.db, "system_settings")).
-		Select("settings").Where("namespace = ?", "general").First(&row).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	var parsed struct {
-		RegistrationEnabled bool `json:"registration_enabled"`
-	}
-	if err := json.Unmarshal(row.Settings, &parsed); err != nil {
-		return false, nil
-	}
-	return parsed.RegistrationEnabled, nil
+	return s.repo.RegistrationEnabled(ctx)
 }
 
 // createUserRow creates a standard user (zero business privileges, immediately active).
@@ -481,7 +445,7 @@ func (s *Service) createUserRowWithRole(ctx context.Context, username, displayNa
 		DisplayName: displayName, Email: emailPtr, Role: role, Version: 1,
 		CreatedAt: now, UpdatedAt: now,
 	}
-	if err := s.db.WithContext(ctx).Table(settingsmodel.Table(s.db, "users")).Create(&user).Error; err != nil {
+	if err := s.repo.CreateUser(ctx, &user); err != nil {
 		if dbtx.IsUniqueViolation(err) {
 			return nil, bizerr.ErrAlreadyExists
 		}
@@ -504,25 +468,26 @@ func (s *Service) UpsertExternalUser(ctx context.Context, providerKind, provider
 		return nil, ErrExternalAdminForbidden
 	}
 	var created UserModel
-	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var existing ExternalIdentityModel
-		err := tx.Table(settingsmodel.Table(tx, "external_identities")).
-			Where("provider_kind = ? and provider_key = ? and external_subject = ?",
-				providerKind, providerKey, subject).First(&existing).Error
+	err := s.repo.Transaction(ctx, func(tx *identitymodel.Tx) error {
+		existing, err := tx.FindExternalIdentity(ctx, providerKind, providerKey, subject)
 		if err == nil {
-			return tx.Table(settingsmodel.Table(tx, "users")).Where("id = ?", existing.UserID).First(&created).Error
+			user, err := tx.FindUserByID(ctx, existing.UserID)
+			if err != nil {
+				return err
+			}
+			created = *user
+			return nil
 		}
-		if !errors.Is(err, gorm.ErrRecordNotFound) {
+		if !errors.Is(err, identitymodel.ErrNotFound) {
 			return err
 		}
 		// Reject merging when the username is already taken by a local account or another external identity
 		// (accounts are never auto-merged by display name or username alone).
-		var taken UserModel
-		takeErr := tx.Table(settingsmodel.Table(tx, "users")).Where("lower(username) = lower(?)", username).First(&taken).Error
+		_, takeErr := tx.FindUserByUsernameCI(ctx, username)
 		if takeErr == nil {
 			return bizerr.ErrInvalidCredentials
 		}
-		if !errors.Is(takeErr, gorm.ErrRecordNotFound) {
+		if !errors.Is(takeErr, identitymodel.ErrNotFound) {
 			return takeErr
 		}
 		now := time.Now().UTC()
@@ -534,7 +499,7 @@ func (s *Service) UpsertExternalUser(ctx context.Context, providerKind, provider
 			Username: username, DisplayName: ifEmpty(displayName, username),
 			Email: emailPtr, Role: "user", Version: 1, CreatedAt: now, UpdatedAt: now,
 		}
-		if err := tx.Table(settingsmodel.Table(tx, "users")).Create(&created).Error; err != nil {
+		if err := tx.CreateUser(ctx, &created); err != nil {
 			if dbtx.IsUniqueViolation(err) {
 				return bizerr.ErrInvalidCredentials
 			}
@@ -544,7 +509,7 @@ func (s *Service) UpsertExternalUser(ctx context.Context, providerKind, provider
 			UserID: created.ID, ProviderKind: providerKind,
 			ProviderKey: providerKey, ExternalSubject: subject, CreatedAt: now,
 		}
-		if err := tx.Table(settingsmodel.Table(tx, "external_identities")).Create(&binding).Error; err != nil {
+		if err := tx.CreateExternalIdentity(ctx, &binding); err != nil {
 			if dbtx.IsUniqueViolation(err) {
 				return bizerr.ErrInvalidCredentials
 			}
@@ -569,35 +534,27 @@ func (s *Service) ResetAdminPassword(ctx context.Context, newPassword string, me
 	if err != nil {
 		return err
 	}
-	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var admin UserModel
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
-			Table(settingsmodel.Table(tx, "users")).
-			Where("is_builtin_admin = true and username = 'admin'").First(&admin).Error; err != nil {
-			if errors.Is(err, gorm.ErrRecordNotFound) {
+	return s.repo.Transaction(ctx, func(tx *identitymodel.Tx) error {
+		admin, err := tx.LockBuiltinAdminForUpdate(ctx)
+		if err != nil {
+			if errors.Is(err, identitymodel.ErrNotFound) {
 				return bizerr.ErrNotFound
 			}
 			return err
 		}
-		if err := tx.Table(settingsmodel.Table(tx, "users")).Where("id = ?", admin.ID).
-			Updates(map[string]any{"password_hash": hash, "updated_at": time.Now().UTC()}).Error; err != nil {
+		if err := tx.UpdateUserPassword(ctx, admin.ID, hash, time.Now().UTC()); err != nil {
 			return err
 		}
-		var sec AdminLoginSecurityModel
-		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
-			Table(settingsmodel.Table(tx, "admin_login_security")).
-			Where("user_id = ?", admin.ID).First(&sec).Error
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			sec = AdminLoginSecurityModel{UserID: admin.ID, UpdatedAt: time.Now().UTC()}
-			if err := tx.Table(settingsmodel.Table(tx, "admin_login_security")).Create(&sec).Error; err != nil {
+		sec, err := tx.LockAdminLoginSecurity(ctx, admin.ID)
+		if errors.Is(err, identitymodel.ErrNotFound) {
+			sec = &AdminLoginSecurityModel{UserID: admin.ID, UpdatedAt: time.Now().UTC()}
+			if err := tx.CreateAdminLoginSecurity(ctx, sec); err != nil {
 				return err
 			}
 		} else if err != nil {
 			return err
 		}
-		if err := tx.Table(settingsmodel.Table(tx, "admin_login_security")).
-			Where("user_id = ?", admin.ID).
-			Updates(map[string]any{"failed_attempts": 0, "locked_at": nil, "updated_at": time.Now().UTC()}).Error; err != nil {
+		if err := tx.ResetAdminLoginSecurity(ctx, admin.ID, time.Now().UTC()); err != nil {
 			return err
 		}
 		if err := s.sessions.RevokeByUser(ctx, tx, admin.ID, "admin_password_reset"); err != nil {
@@ -617,11 +574,8 @@ func (s *Service) ResetAdminPassword(ctx context.Context, newPassword string, me
 // to an external identity source (picking the earliest binding for determinism when multiple exist),
 // or "local" otherwise. CurrentUser.auth_provider is derived from this so the frontend knows whether to render the password change form.
 func (s *Service) AuthProviderOf(ctx context.Context, userID int64) (string, error) {
-	var binding ExternalIdentityModel
-	err := s.db.WithContext(ctx).Table(settingsmodel.Table(s.db, "external_identities")).
-		Where("user_id = ?", userID).
-		Order("created_at asc").First(&binding).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
+	binding, err := s.repo.FindExternalIdentityByUserID(ctx, userID)
+	if errors.Is(err, identitymodel.ErrNotFound) {
 		return "local", nil
 	}
 	if err != nil {
@@ -641,16 +595,15 @@ func (s *Service) ChangeMyPassword(ctx context.Context, userID int64, oldPasswor
 	if oldPassword == "" || len(newPassword) < 12 {
 		return bizerr.ErrValidationFailed
 	}
-	var user UserModel
-	if err := s.db.WithContext(ctx).Table(settingsmodel.Table(s.db, "users")).Where("id = ?", userID).First(&user).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
+	user, err := s.repo.FindUserByID(ctx, userID)
+	if err != nil {
+		if errors.Is(err, identitymodel.ErrNotFound) {
 			return bizerr.ErrNotFound
 		}
 		return err
 	}
-	var external int64
-	if err := s.db.WithContext(ctx).Table(settingsmodel.Table(s.db, "external_identities")).
-		Where("user_id = ?", userID).Count(&external).Error; err != nil {
+	external, err := s.repo.CountExternalIdentitiesByUserID(ctx, userID)
+	if err != nil {
 		return err
 	}
 	if external > 0 {
@@ -672,19 +625,16 @@ func (s *Service) ChangeMyPassword(ctx context.Context, userID int64, oldPasswor
 	if err != nil {
 		return err
 	}
-	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var locked UserModel
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
-			Table(settingsmodel.Table(tx, "users")).
-			Where("id = ?", userID).First(&locked).Error; err != nil {
-			if errors.Is(err, gorm.ErrRecordNotFound) {
+	return s.repo.Transaction(ctx, func(tx *identitymodel.Tx) error {
+		locked, err := tx.LockUserForUpdate(ctx, userID)
+		if err != nil {
+			if errors.Is(err, identitymodel.ErrNotFound) {
 				return bizerr.ErrNotFound
 			}
 			return err
 		}
-		var lockedExternal int64
-		if err := tx.Table(settingsmodel.Table(tx, "external_identities")).
-			Where("user_id = ?", userID).Count(&lockedExternal).Error; err != nil {
+		lockedExternal, err := tx.CountExternalIdentitiesByUserID(ctx, userID)
+		if err != nil {
 			return err
 		}
 		if lockedExternal > 0 {
@@ -694,8 +644,7 @@ func (s *Service) ChangeMyPassword(ctx context.Context, userID int64, oldPasswor
 		if locked.PasswordHash == nil || *locked.PasswordHash != oldStoredHash {
 			return bizerr.ErrInvalidCredentials
 		}
-		if err := tx.Table(settingsmodel.Table(tx, "users")).Where("id = ?", userID).
-			Updates(map[string]any{"password_hash": newHash, "updated_at": time.Now().UTC()}).Error; err != nil {
+		if err := tx.UpdateUserPassword(ctx, userID, newHash, time.Now().UTC()); err != nil {
 			return err
 		}
 		if err := s.sessions.RevokeByUser(ctx, tx, userID, "password_changed"); err != nil {
@@ -721,9 +670,9 @@ func (s *Service) BootstrapAdmin(ctx context.Context, password string) error {
 	if err != nil {
 		return err
 	}
-	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var count int64
-		if err := tx.Table(settingsmodel.Table(tx, "users")).Count(&count).Error; err != nil {
+	return s.repo.Transaction(ctx, func(tx *identitymodel.Tx) error {
+		count, err := tx.CountUsers(ctx)
+		if err != nil {
 			return err
 		}
 		if count > 0 {
@@ -735,7 +684,7 @@ func (s *Service) BootstrapAdmin(ctx context.Context, password string) error {
 			DisplayName: "Administrator", IsBuiltinAdmin: true, Role: "admin", Version: 1,
 			CreatedAt: now, UpdatedAt: now,
 		}
-		return tx.Table(settingsmodel.Table(tx, "users")).Create(&admin).Error
+		return tx.CreateUser(ctx, &admin)
 	})
 }
 
@@ -790,20 +739,12 @@ var ErrUserNotFound = errors.New("identity: user not found")
 
 // UserByID loads a user by ID.
 func (s *Service) UserByID(ctx context.Context, userID int64) (*UserModel, error) {
-	var user UserModel
-	if err := s.db.WithContext(ctx).Table(settingsmodel.Table(s.db, "users")).Where("id = ?", userID).First(&user).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
+	user, err := s.repo.FindUserByID(ctx, userID)
+	if err != nil {
+		if errors.Is(err, identitymodel.ErrNotFound) {
 			return nil, ErrUserNotFound
 		}
 		return nil, err
 	}
-	return &user, nil
-}
-
-// CoreDeps is the narrow platform dependency slice consumed by domain builders.
-type CoreDeps struct {
-	DB       *gorm.DB
-	Crypter  *crypto.Crypter
-	Recorder *auditlog.Recorder
-	Sessions *SessionStore
+	return user, nil
 }

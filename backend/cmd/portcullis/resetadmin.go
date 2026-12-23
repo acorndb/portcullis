@@ -22,6 +22,7 @@ import (
 	"github.com/acorndb/portcullis/backend/internal/authorization/auditlog"
 	"github.com/acorndb/portcullis/backend/internal/config"
 	"github.com/acorndb/portcullis/backend/internal/metadatadb"
+	identitymodel "github.com/acorndb/portcullis/backend/internal/models/identity"
 )
 
 func runResetAdminPassword(ctx context.Context, args []string) error {
@@ -49,11 +50,12 @@ func runResetAdminPassword(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	sessions, err := identity.NewSessionStore(db, identity.DefaultSessionTTL)
+	repo := identitymodel.NewRepository(db)
+	sessions, err := identity.NewSessionStore(repo, identity.DefaultSessionTTL)
 	if err != nil {
 		return err
 	}
-	svc, err := identity.NewService(db, sessions, nil, recorder)
+	svc, err := identity.NewService(repo, sessions, nil, recorder)
 	if err != nil {
 		return err
 	}

@@ -3,7 +3,6 @@ package diagnostics
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -16,22 +15,16 @@ import (
 	"github.com/acorndb/portcullis/backend/internal/models/diagnostics"
 
 	"github.com/acorndb/portcullis/backend/internal/models/review/fingerprint"
-	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 )
 
 // ListDatabases returns the datasource switcher list and collection coverage states for the admin SQL diagnostics page.
 func (s *Services) ListDatabases(ctx context.Context) ([]diagnostics.DiagnosticDatabaseSummaryView, error) {
-	var dsRows []DatabaseRow
-	if err := s.metadataDB().WithContext(ctx).Raw(`
-		select id as id, name, engine, compatibility_mode, deployment_kind,
-		       host, port, database_name, identity_fingerprint as server_identity_fingerprint, enabled
-		from t_databases
-		order by created_at asc, id asc`).Scan(&dsRows).Error; err != nil {
+	dsRows, err := s.metadataRepository().ListDatabaseRows(ctx)
+	if err != nil {
 		return nil, err
 	}
-	var cfgRows []diagnostics.DatabaseDiagnosticsConfigModel
-	if err := s.DB.WithContext(ctx).Find(&cfgRows).Error; err != nil {
+	cfgRows, err := s.repo.ListConfigs(ctx)
+	if err != nil {
 		return nil, err
 	}
 	cfgByDS := make(map[int64]diagnostics.DatabaseDiagnosticsConfigModel, len(cfgRows))
@@ -98,13 +91,10 @@ func (s *Services) AcquireInstanceLease(ctx context.Context, ds *DatabaseRow, tt
 	expiresAt := now.Add(ttl)
 
 	var acquired bool
-	err := s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var lease diagnostics.DiagnosticsInstanceLeaseModel
-		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
-			Where("server_identity_fingerprint = ?", fpKey).
-			First(&lease).Error
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			lease = diagnostics.DiagnosticsInstanceLeaseModel{
+	err := s.repo.Transaction(ctx, func(tx *diagnostics.Tx) error {
+		lease, err := tx.LockInstanceLease(ctx, fpKey)
+		if diagnostics.IsNotFound(err) {
+			lease = &diagnostics.DiagnosticsInstanceLeaseModel{
 				ServerIdentityFingerprint: fpKey,
 				DatabaseID:                ds.ID,
 				HolderID:                  s.HolderID,
@@ -113,7 +103,7 @@ func (s *Services) AcquireInstanceLease(ctx context.Context, ds *DatabaseRow, tt
 				CreatedAt:                 now,
 				UpdatedAt:                 now,
 			}
-			if err := tx.Create(&lease).Error; err != nil {
+			if err := tx.CreateInstanceLease(ctx, lease); err != nil {
 				return err
 			}
 			acquired = true
@@ -126,15 +116,7 @@ func (s *Services) AcquireInstanceLease(ctx context.Context, ds *DatabaseRow, tt
 			acquired = false
 			return nil
 		}
-		if err := tx.Model(&diagnostics.DiagnosticsInstanceLeaseModel{}).
-			Where("id = ?", lease.ID).
-			Updates(map[string]any{
-				"datasource_id":    ds.ID,
-				"holder_id":        s.HolderID,
-				"lease_expires_at": expiresAt,
-				"version":          gorm.Expr("version + 1"),
-				"updated_at":       now,
-			}).Error; err != nil {
+		if err := tx.RenewInstanceLease(ctx, lease.ID, ds.ID, s.HolderID, expiresAt, now); err != nil {
 			return err
 		}
 		acquired = true
@@ -147,14 +129,7 @@ func (s *Services) AcquireInstanceLease(ctx context.Context, ds *DatabaseRow, tt
 func (s *Services) ReleaseInstanceLease(ctx context.Context, ds *DatabaseRow, collectedAt time.Time) {
 	fpKey := instanceFingerprintKey(ds)
 	now := time.Now().UTC()
-	_ = s.DB.WithContext(ctx).Model(&diagnostics.DiagnosticsInstanceLeaseModel{}).
-		Where("server_identity_fingerprint = ? and holder_id = ?", fpKey, s.HolderID).
-		Updates(map[string]any{
-			"lease_expires_at":  now,
-			"last_collected_at": collectedAt,
-			"version":           gorm.Expr("version + 1"),
-			"updated_at":        now,
-		}).Error
+	_ = s.repo.ReleaseInstanceLease(ctx, fpKey, s.HolderID, collectedAt, now)
 }
 
 // TriggerManualSnapshot executes a controlled manual snapshot (30s/datasource rate limit + circuit breaker guard + monotonic delta persistence).
@@ -189,13 +164,11 @@ func (s *Services) RunCollectionLoop(ctx context.Context) {
 }
 
 func (s *Services) runScheduledCollectionPass(ctx context.Context, now time.Time) {
-	if s == nil || s.DB == nil {
+	if s == nil || s.repo == nil {
 		return
 	}
-	var configs []diagnostics.DatabaseDiagnosticsConfigModel
-	if err := s.DB.WithContext(ctx).
-		Where("enabled = true and state != 'paused_on_failure'").
-		Find(&configs).Error; err != nil {
+	configs, err := s.repo.ListCollectableConfigs(ctx)
+	if err != nil {
 		return
 	}
 	for _, cfg := range configs {
@@ -314,13 +287,7 @@ func (s *Services) collectSnapshotInternal(
 }
 
 func (s *Services) updateProbeState(ctx context.Context, cfg *diagnostics.DatabaseDiagnosticsConfigModel, probeState string, now time.Time) error {
-	return s.DB.WithContext(ctx).Model(&diagnostics.DatabaseDiagnosticsConfigModel{}).
-		Where("id = ?", cfg.ID).
-		Updates(map[string]any{
-			"last_probe_state": probeState,
-			"last_probe_at":    now,
-			"updated_at":       now,
-		}).Error
+	return s.repo.UpdateProbeState(ctx, cfg.ID, probeState, now)
 }
 
 // recordCollectionFailure implements the D3 backoff and circuit-breaker rule: 2 consecutive timeouts/failures automatically degrade frequency by 2x (degraded), and 5 consecutive failures automatically pause collection (paused_on_failure).
@@ -355,7 +322,7 @@ func (s *Services) recordCollectionFailure(
 		}
 	}
 
-	_ = s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	_ = s.repo.Transaction(ctx, func(tx *diagnostics.Tx) error {
 		snap := diagnostics.SQLDiagnosticsSnapshotModel{
 			DatabaseID:     ds.ID,
 			Engine:         ds.Engine,
@@ -368,19 +335,15 @@ func (s *Services) recordCollectionFailure(
 			SampledAt:      sampledAt,
 			CreatedAt:      sampledAt,
 		}
-		_ = tx.Create(&snap).Error
-		return tx.Model(&diagnostics.DatabaseDiagnosticsConfigModel{}).
-			Where("id = ?", cfg.ID).
-			Updates(map[string]any{
-				"state":                      newState,
-				"last_probe_state":           string(database.StatsProbeCollectionFailed),
-				"last_probe_at":              sampledAt,
-				"effective_interval_seconds": effectiveInterval,
-				"consecutive_failures":       newFailures,
-				"paused_reason":              pausedReason,
-				"version":                    gorm.Expr("version + 1"),
-				"updated_at":                 sampledAt,
-			}).Error
+		_ = tx.CreateSnapshot(ctx, &snap)
+		return tx.UpdateConfigFailure(ctx, cfg.ID, diagnostics.ConfigFailureUpdate{
+			State:                    newState,
+			LastProbeState:           string(database.StatsProbeCollectionFailed),
+			SampledAt:                sampledAt,
+			EffectiveIntervalSeconds: effectiveInterval,
+			ConsecutiveFailures:      newFailures,
+			PausedReason:             pausedReason,
+		})
 	})
 
 	if newState == "paused_on_failure" {
@@ -394,22 +357,7 @@ func (s *Services) recordCollectionFailure(
 func (s *Services) PruneExpiredDiagnosticsData(ctx context.Context, now time.Time) error {
 	bucketCutoff := now.UTC().Add(-diagnostics.BucketRetention)
 	artifactCutoff := now.UTC().Add(-diagnostics.ArtifactRetention)
-	if err := s.DB.WithContext(ctx).
-		Where("bucket_end < ?", bucketCutoff).
-		Delete(&diagnostics.SQLDiagnosticsBucketMetricModel{}).Error; err != nil {
-		return err
-	}
-	if err := s.DB.WithContext(ctx).
-		Where("sampled_at < ?", bucketCutoff).
-		Delete(&diagnostics.SQLDiagnosticsSnapshotModel{}).Error; err != nil {
-		return err
-	}
-	if err := s.DB.WithContext(ctx).
-		Where("last_seen_at < ?", artifactCutoff).
-		Delete(&diagnostics.SQLDiagnosticsStatementModel{}).Error; err != nil {
-		return err
-	}
-	return nil
+	return s.repo.PruneExpired(ctx, bucketCutoff, artifactCutoff)
 }
 
 // ---- AES-256-GCM Seal / Open Helpers ----

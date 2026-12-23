@@ -3,18 +3,15 @@ package database
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/acorndb/portcullis/backend/internal/authorization/auditlog"
 	bizerr "github.com/acorndb/portcullis/backend/internal/errors"
+	databasemodel "github.com/acorndb/portcullis/backend/internal/models/database"
 	"github.com/acorndb/portcullis/backend/pkg/dbtx"
 	"github.com/acorndb/portcullis/backend/pkg/ptr"
-	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 )
 
 // Create creates a datasource (initial creation does not require reachability; connectivity is verified by the test task).
@@ -26,17 +23,18 @@ func (s *Service) Create(ctx context.Context, actor ActorRef, in *WriteInput, me
 		return nil, err
 	}
 	now := time.Now().UTC()
+	versionConstraint := resolveCreateVersionConstraint(in)
 	row := DatabaseModel{
 		Name: in.Name, Engine: in.Engine,
 		CompatibilityMode: in.CompatibilityMode, DeploymentKind: in.DeploymentKind,
 		Host: in.Host, Port: in.Port, DatabaseName: in.DatabaseName,
-		VersionConstraint: resolveCreateVersionConstraint(in), Enabled: in.Enabled,
+		VersionConstraint: &versionConstraint, Enabled: in.Enabled,
 		TestPurpose: testPurposeOrDefault(in),
 		Metadata:    []byte("{}"), Version: 1,
 		CreatedByUserID: actor.UserID, CreatedAt: now, UpdatedAt: now,
 	}
-	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Create(&row).Error; err != nil {
+	err := s.repo.Transaction(ctx, func(tx *databasemodel.Tx) error {
+		if err := tx.CreateDatabase(ctx, &row); err != nil {
 			if dbtx.IsUniqueViolation(err) {
 				return bizerr.ErrAlreadyExists
 			}
@@ -79,20 +77,6 @@ func resolveReplaceVersionConstraint(in *WriteInput, existing string) string {
 	return DefaultVersionConstraint(in.Engine, in.CompatibilityMode)
 }
 
-func assertNoRunningTasks(ctx context.Context, tx *gorm.DB, datasourceID int64) error {
-	var count int64
-	err := tx.WithContext(ctx).Table("t_work_orders").
-		Where("primary_database_id = ? and state in ?", datasourceID, runningTaskStates).
-		Count(&count).Error
-	if err != nil {
-		return err
-	}
-	if count > 0 {
-		return errDatabaseBusy{Count: count}
-	}
-	return nil
-}
-
 func (e errDatabaseBusy) Error() string {
 	return fmt.Sprintf("datasource: %d running tasks block disable", e.Count)
 }
@@ -100,19 +84,15 @@ func (e errDatabaseBusy) Error() string {
 // Delete performs reference-protected deletion: datasources ever referenced by flow templates, snapshots,
 // or query capabilities can only be disabled (returning 1107); physical deletion is restricted to zero references.
 func (s *Service) Delete(ctx context.Context, actor ActorRef, id int64, expectVersion int64, meta auditMeta) error {
-	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var row DatabaseModel
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
-			Where("id = ?", id).First(&row).Error; err != nil {
-			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return bizerr.ErrNotFound
-			}
+	err := s.repo.Transaction(ctx, func(tx *databasemodel.Tx) error {
+		row, err := tx.LockDatabase(ctx, id)
+		if err != nil {
 			return err
 		}
 		if row.Version != expectVersion {
 			return bizerr.ErrConcurrentModification
 		}
-		refs, err := countReferences(ctx, tx, id)
+		refs, err := tx.CountWorkOrders(ctx, id)
 		if err != nil {
 			return err
 		}
@@ -120,26 +100,7 @@ func (s *Service) Delete(ctx context.Context, actor ActorRef, id int64, expectVe
 			return bizerr.ErrReferenced
 		}
 		// Credentials, TLS materials, and SQL diagnostics data cascade on delete (logical-relations: delete_source).
-		if err := tx.Where("database_id = ?", id).Delete(&DatabaseCredentialModel{}).Error; err != nil {
-			return err
-		}
-		if err := tx.Where("database_id = ?", id).Delete(&DatabaseTLSMaterialModel{}).Error; err != nil {
-			return err
-		}
-		for _, diagStmt := range []string{
-			"delete from t_sql_diagnostics_order_links where datasource_id = ?",
-			"delete from t_sql_diagnostics_ai_reports where datasource_id = ?",
-			"delete from t_sql_diagnostics_bucket_metrics where datasource_id = ?",
-			"delete from t_sql_diagnostics_statements where datasource_id = ?",
-			"delete from t_sql_diagnostics_snapshots where datasource_id = ?",
-			"delete from t_diagnostics_instance_leases where datasource_id = ?",
-			"delete from t_database_diagnostics_configs where datasource_id = ?",
-		} {
-			if err := tx.Exec(diagStmt, id).Error; err != nil {
-				return err
-			}
-		}
-		return tx.Where("id = ?", id).Delete(&DatabaseModel{}).Error
+		return tx.DeleteDatabaseCascade(ctx, id)
 	})
 	if err == nil {
 		s.lastCaps.Delete(id)
@@ -155,38 +116,19 @@ func (s *Service) Delete(ctx context.Context, actor ActorRef, id int64, expectVe
 	return err
 }
 
-func countReferences(ctx context.Context, tx *gorm.DB, datasourceID int64) (int64, error) {
-	var count int64
-	err := tx.WithContext(ctx).Table("t_work_orders").
-		Where("primary_database_id = ?", datasourceID).Count(&count).Error
-	return count, err
-}
-
 // Get and List return API views.
 func (s *Service) Get(ctx context.Context, id int64) (*AdminView, error) {
-	var row DatabaseModel
-	if err := s.db.WithContext(ctx).Where("id = ?", id).First(&row).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, bizerr.ErrNotFound
-		}
+	row, err := s.repo.Get(ctx, id)
+	if err != nil {
 		return nil, err
 	}
-	return s.getView(ctx, &row)
+	return s.getView(ctx, row)
 }
 
 // StoredTestPurpose returns the persisted connection test purpose of a datasource (§18.61; NOT NULL
 // defaulting to review). The capabilities endpoint selects probe credentials using this value (§18.73).
 func (s *Service) StoredTestPurpose(ctx context.Context, id int64) (string, error) {
-	var purpose string
-	err := s.db.WithContext(ctx).Model(&DatabaseModel{}).
-		Where("id = ?", id).Select("test_purpose").Scan(&purpose).Error
-	if err != nil {
-		return "", err
-	}
-	if purpose == "" {
-		return "review", nil
-	}
-	return purpose, nil
+	return s.repo.StoredTestPurpose(ctx, id)
 }
 
 // List returns a paginated list of views (search = case-insensitive substring on name/host, §18.73 server-side q;
@@ -210,48 +152,9 @@ func (s *Service) List(ctx context.Context, limit int, after, search string, fil
 	default:
 		return nil, nil, bizerr.ErrValidationFailed
 	}
-	q := s.db.WithContext(ctx).Model(&DatabaseModel{}).
-		Order("created_at asc, id asc").Limit(limit + 1)
-	if after != "" {
-		var cursor DatabaseModel
-		if err := s.db.WithContext(ctx).Select("created_at", "id").
-			Where("id = ?", after).First(&cursor).Error; err != nil {
-			return nil, nil, bizerr.ErrNotFound
-		}
-		q = q.Where("(created_at, id) > (?, ?)", cursor.CreatedAt, cursor.ID)
-	}
-	if filters.Engine != "" {
-		q = q.Where("engine = ?", filters.Engine)
-	}
-	if filters.CompatibilityMode != "" {
-		q = q.Where("compatibility_mode = ?", filters.CompatibilityMode)
-	}
-	switch filters.CredentialMode {
-	case "read_write":
-		q = q.Where(credentialExecutionExists)
-	case "read_only":
-		q = q.Where("not " + credentialExecutionExists)
-	}
-	if filters.Referenced != nil {
-		if *filters.Referenced {
-			q = q.Where(workOrderReferenceExists)
-		} else {
-			q = q.Where("not " + workOrderReferenceExists)
-		}
-	}
-	if search != "" {
-		needle := "%" + search + "%"
-		// The metadata store is MySQL (utf8mb4_0900_ai_ci), where LIKE is already
-		// case-insensitive; ILIKE is PostgreSQL-only and fails to parse here.
-		q = q.Where("name like ? or host like ?", needle, needle)
-	}
-	var rows []DatabaseModel
-	if err := q.Find(&rows).Error; err != nil {
+	rows, next, err := s.repo.AdminList(ctx, limit, after, search, filters)
+	if err != nil {
 		return nil, nil, err
-	}
-	hasMore := len(rows) > limit
-	if hasMore {
-		rows = rows[:limit]
 	}
 	views := make([]AdminView, 0, len(rows))
 	for i := range rows {
@@ -260,11 +163,6 @@ func (s *Service) List(ctx context.Context, limit int, after, search string, fil
 			return nil, nil, err
 		}
 		views = append(views, *v)
-	}
-	var next *string
-	if hasMore && len(rows) > 0 {
-		cursor := strconv.FormatInt(rows[len(rows)-1].ID, 10)
-		next = &cursor
 	}
 	return views, next, nil
 }
@@ -277,24 +175,20 @@ func (s *Service) getView(ctx context.Context, row *DatabaseModel) (*AdminView, 
 		Enabled: row.Enabled, TestPurpose: row.TestPurpose, CredentialStatus: map[string]bool{},
 		Version: row.Version, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
 	}
-	var creds []DatabaseCredentialModel
-	if err := s.db.WithContext(ctx).
-		Where("database_id = ? and enabled = true", row.ID).Find(&creds).Error; err != nil {
+	purposes, err := s.repo.CredentialPurposes(ctx, []int64{row.ID})
+	if err != nil {
 		return nil, err
 	}
-	for _, c := range creds {
-		view.CredentialStatus[c.Purpose] = true
+	for purpose := range purposes[row.ID] {
+		view.CredentialStatus[purpose] = true
 	}
-	// tls_verified expresses only material presence (present => verifying TLS enforced) without exposing material.
-	var tlsCount int64
-	if err := s.db.WithContext(ctx).Model(&DatabaseTLSMaterialModel{}).
-		Where("database_id = ?", row.ID).Count(&tlsCount).Error; err != nil {
+	tlsVerified, err := s.repo.TLSVerified(ctx, []int64{row.ID})
+	if err != nil {
 		return nil, err
 	}
-	view.TLSVerified = tlsCount > 0
-	var refCount int64
-	if err := s.db.WithContext(ctx).Table("t_work_orders").
-		Where("primary_database_id = ?", row.ID).Count(&refCount).Error; err != nil {
+	view.TLSVerified = tlsVerified[row.ID]
+	refCount, err := s.repo.WorkOrderReferenceCount(ctx, row.ID)
+	if err != nil {
 		return nil, err
 	}
 	view.ReferencedByFlowCount = refCount

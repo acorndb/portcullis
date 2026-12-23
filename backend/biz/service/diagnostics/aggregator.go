@@ -13,8 +13,6 @@ import (
 
 	"github.com/acorndb/portcullis/backend/internal/database"
 	"github.com/acorndb/portcullis/backend/internal/models/diagnostics"
-
-	"gorm.io/gorm"
 )
 
 const unobservedHighLoadNote = "Not observed in the comparison window Top-N snapshots or collection range; does not imply the statement never executed historically"
@@ -152,15 +150,14 @@ func (s *Services) GetStatementDetail(
 	if err != nil {
 		return nil, err
 	}
-	var stmt diagnostics.SQLDiagnosticsStatementModel
-	if err := s.DB.WithContext(ctx).
-		Where("id = ? and datasource_id = ?", statementID, datasourceID).
-		First(&stmt).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
+	stmtPtr, err := s.repo.GetStatement(ctx, statementID, datasourceID)
+	if err != nil {
+		if diagnostics.IsNotFound(err) {
 			return nil, bizerr.NotFound()
 		}
 		return nil, err
 	}
+	stmt := *stmtPtr
 
 	// Fetch the normalized SQL template on demand (executed only when opening detail or starting AI diagnosis).
 	templateSQL, templateNote := s.ensureStatementTemplate(ctx, ds, &stmt)
@@ -173,19 +170,13 @@ func (s *Services) GetStatementDetail(
 		from = to.Add(-1 * time.Hour)
 	}
 
-	var snapshots []diagnostics.SQLDiagnosticsSnapshotModel
-	if err := s.DB.WithContext(ctx).
-		Where("datasource_id = ? and sampled_at >= ? and sampled_at <= ? and probe_state in ('ready', 'no_samples')", datasourceID, from, to).
-		Order("sampled_at asc, id asc").
-		Find(&snapshots).Error; err != nil {
+	snapshots, err := s.repo.ListReadySnapshots(ctx, datasourceID, from, to)
+	if err != nil {
 		return nil, err
 	}
 
-	var stmtBuckets []diagnostics.SQLDiagnosticsBucketMetricModel
-	if err := s.DB.WithContext(ctx).
-		Where("datasource_id = ? and statement_id = ? and bucket_end >= ? and bucket_end <= ?", datasourceID, statementID, from, to).
-		Order("bucket_end asc, id asc").
-		Find(&stmtBuckets).Error; err != nil {
+	stmtBuckets, err := s.repo.ListStatementBuckets(ctx, datasourceID, statementID, from, to)
+	if err != nil {
 		return nil, err
 	}
 	bucketBySnap := make(map[int64]diagnostics.SQLDiagnosticsBucketMetricModel, len(stmtBuckets))
@@ -195,6 +186,43 @@ func (s *Services) GetStatementDetail(
 		agg.absorbBucket(b)
 	}
 
+	overallCoverage := resolveStatementCoverage(agg)
+
+	// Detail Chart 1 (average latency and call count trend, shared time axis) and Detail Chart 2 (execution cost trend).
+	trendSeries, costSeries := buildStatementSeries(snapshots, bucketBySnap, overallCoverage)
+
+	preview := statementTemplatePreview(templateSQL)
+	summary := buildStatementSummary(stmt, preview, agg, overallCoverage, len(stmtBuckets))
+
+	// Detail Chart 3: Comparable window comparison before and after change order execution.
+	orderComp, err := s.buildOrderComparison(ctx, ds.ID, &stmt, from, to)
+	if err != nil {
+		return nil, err
+	}
+
+	return &diagnostics.DiagnosticStatementDetailView{
+		StatementID:           stmt.ID,
+		DatabaseID:            ds.ID,
+		Engine:                ds.Engine,
+		CompatibilityMode:     ds.CompatibilityMode,
+		EngineFingerprint:     stmt.EngineFingerprint,
+		PortcullisFingerprint: stmt.PortcullisFingerprint,
+		DatabaseOrSchema:      stmt.DatabaseOrSchema,
+		TemplateStatus:        stmt.TemplateStatus,
+		TemplateSQL:           templateSQL,
+		TemplateNote:          templateNote,
+		CoverageMode:          overallCoverage,
+		From:                  from,
+		To:                    to,
+		Summary:               summary,
+		CostUnitNotes:         engineCostUnitNotes(ds.CompatibilityMode),
+		TrendSeries:           trendSeries,
+		CostSeries:            costSeries,
+		OrderComparison:       *orderComp,
+	}, nil
+}
+
+func resolveStatementCoverage(agg *aggregatedStatementStat) string {
 	overallCoverage := "cumulative_only"
 	if agg.deltaBucketCount > 0 && agg.calls > 0 {
 		if agg.resetDetected {
@@ -203,8 +231,14 @@ func (s *Services) GetStatementDetail(
 			overallCoverage = "window_delta"
 		}
 	}
+	return overallCoverage
+}
 
-	// Detail Chart 1 (average latency and call count trend, shared time axis) and Detail Chart 2 (execution cost trend).
+func buildStatementSeries(
+	snapshots []diagnostics.SQLDiagnosticsSnapshotModel,
+	bucketBySnap map[int64]diagnostics.SQLDiagnosticsBucketMetricModel,
+	overallCoverage string,
+) ([]diagnostics.DiagnosticsStatementTrendPointView, []diagnostics.DiagnosticsStatementCostPointView) {
 	trendSeries := make([]diagnostics.DiagnosticsStatementTrendPointView, 0, len(snapshots))
 	costSeries := make([]diagnostics.DiagnosticsStatementCostPointView, 0, len(snapshots))
 	for _, snap := range snapshots {
@@ -262,9 +296,26 @@ func (s *Services) GetStatementDetail(
 			SharedBlksHit:                b.DeltaSharedBlksHit,
 		})
 	}
+	return trendSeries, costSeries
+}
 
+func statementTemplatePreview(templateSQL *string) *string {
+	if templateSQL == nil || *templateSQL == "" {
+		return nil
+	}
+	p := truncatePreview(*templateSQL, 160)
+	return &p
+}
+
+func buildStatementSummary(
+	stmt diagnostics.SQLDiagnosticsStatementModel,
+	preview *string,
+	agg *aggregatedStatementStat,
+	overallCoverage string,
+	bucketCount int,
+) diagnostics.DiagnosticsStatementRowView {
 	calls, totalMS, avgMS, rowsExamined, rowsSent, lockOrTemp, mode := agg.effectiveMetrics(overallCoverage)
-	if len(stmtBuckets) == 0 {
+	if bucketCount == 0 {
 		calls = stmt.LatestCallsTotal
 		totalMS = round3(stmt.LatestTotalExecTimeMS)
 		if calls > 0 {
@@ -274,12 +325,7 @@ func (s *Services) GetStatementDetail(
 		rowsSent = stmt.LatestRowsSentOrRowsReturnedTotal
 		lockOrTemp = round3(stmt.LatestLockTimeMSOrTempBlksWrittenTotal)
 	}
-	var preview *string
-	if templateSQL != nil && *templateSQL != "" {
-		p := truncatePreview(*templateSQL, 160)
-		preview = &p
-	}
-	summary := diagnostics.DiagnosticsStatementRowView{
+	return diagnostics.DiagnosticsStatementRowView{
 		StatementID:                  stmt.ID,
 		EngineFingerprint:            stmt.EngineFingerprint,
 		PortcullisFingerprint:        stmt.PortcullisFingerprint,
@@ -297,31 +343,4 @@ func (s *Services) GetStatementDetail(
 		FirstSeenAt:                  stmt.FirstSeenAt,
 		LastSeenAt:                   stmt.LastSeenAt,
 	}
-
-	// Detail Chart 3: Comparable window comparison before and after change order execution.
-	orderComp, err := s.buildOrderComparison(ctx, ds.ID, &stmt, from, to)
-	if err != nil {
-		return nil, err
-	}
-
-	return &diagnostics.DiagnosticStatementDetailView{
-		StatementID:           stmt.ID,
-		DatabaseID:            ds.ID,
-		Engine:                ds.Engine,
-		CompatibilityMode:     ds.CompatibilityMode,
-		EngineFingerprint:     stmt.EngineFingerprint,
-		PortcullisFingerprint: stmt.PortcullisFingerprint,
-		DatabaseOrSchema:      stmt.DatabaseOrSchema,
-		TemplateStatus:        stmt.TemplateStatus,
-		TemplateSQL:           templateSQL,
-		TemplateNote:          templateNote,
-		CoverageMode:          overallCoverage,
-		From:                  from,
-		To:                    to,
-		Summary:               summary,
-		CostUnitNotes:         engineCostUnitNotes(ds.CompatibilityMode),
-		TrendSeries:           trendSeries,
-		CostSeries:            costSeries,
-		OrderComparison:       *orderComp,
-	}, nil
 }

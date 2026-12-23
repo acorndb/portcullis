@@ -16,6 +16,7 @@ import (
 
 	"github.com/acorndb/portcullis/backend/internal/authorization/auditlog"
 	bizerr "github.com/acorndb/portcullis/backend/internal/errors"
+	identitymodel "github.com/acorndb/portcullis/backend/internal/models/identity"
 )
 
 type userAdminFx struct {
@@ -146,7 +147,8 @@ func newUserAdminTestService(t *testing.T, fx *userAdminFx) *Service {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sessions, err := NewSessionStore(db, DefaultSessionTTL)
+	repo := identitymodel.NewRepository(db)
+	sessions, err := NewSessionStore(repo, DefaultSessionTTL)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -154,7 +156,7 @@ func newUserAdminTestService(t *testing.T, fx *userAdminFx) *Service {
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc, err := NewService(db, sessions, nil, recorder)
+	svc, err := NewService(repo, sessions, nil, recorder)
 	if err != nil {
 		t.Fatal(err)
 	}

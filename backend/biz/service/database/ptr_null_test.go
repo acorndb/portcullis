@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"database/sql/driver"
+	databasemodel "github.com/acorndb/portcullis/backend/internal/models/database"
 	"io"
 	"strings"
 	"sync"
@@ -32,7 +33,7 @@ func TestAuditChangeEmptyRequestIDBindsSQLNull(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewRecorder: %v", err)
 	}
-	svc := &Service{db: gdb, audit: rec}
+	svc := &Service{repo: databasemodel.NewRepository(gdb), audit: rec}
 
 	// Empty RequestID must bind nil (SQL NULL) into audit_events.request_id (UUID column), never "".
 	svc.auditChange(

@@ -7,10 +7,9 @@ import (
 	"errors"
 	"fmt"
 
-	"gorm.io/gorm"
-
 	"github.com/acorndb/portcullis/backend/internal/crypto"
 	"github.com/acorndb/portcullis/backend/internal/database"
+	databasemodel "github.com/acorndb/portcullis/backend/internal/models/database"
 	"github.com/acorndb/portcullis/backend/pkg/ptr"
 )
 
@@ -156,12 +155,12 @@ func OpenTLSEnvelope(crypter *crypto.Crypter, row *DatabaseTLSMaterialModel) (*d
 // opts.Purposes in priority order. Returns ErrCredentialMissing when no usable row is found.
 func ResolveCredential(
 	ctx context.Context,
-	db *gorm.DB,
+	repo *databasemodel.Repo,
 	crypter *crypto.Crypter,
 	datasourceID int64,
 	opts CredentialResolveOptions,
 ) (ResolvedCredential, error) {
-	if db == nil {
+	if repo == nil {
 		return ResolvedCredential{}, errors.New("datasource: nil db")
 	}
 	if crypter == nil {
@@ -171,18 +170,14 @@ func ResolveCredential(
 		if purpose == "" {
 			continue
 		}
-		var rows []DatabaseCredentialModel
-		err := db.WithContext(ctx).
-			Where("database_id = ? and purpose = ? and enabled = ?", datasourceID, purpose, true).
-			Limit(1).
-			Find(&rows).Error
+		row, err := repo.Credential(ctx, datasourceID, purpose)
 		if err != nil {
 			return ResolvedCredential{}, fmt.Errorf("datasource: query credential failed: %w", err)
 		}
-		if len(rows) == 0 {
+		if row == nil {
 			continue
 		}
-		cred, oerr := OpenCredentialEnvelope(crypter, &rows[0])
+		cred, oerr := OpenCredentialEnvelope(crypter, row)
 		if oerr != nil {
 			if opts.SkipUnreadable {
 				continue
@@ -203,45 +198,39 @@ func ResolveCredential(
 // searches purposes in priority order and opens the first matching row. Returns (nil, nil) if none exists.
 func ResolveTLSMaterial(
 	ctx context.Context,
-	db *gorm.DB,
+	repo *databasemodel.Repo,
 	crypter *crypto.Crypter,
 	datasourceID int64,
 	purposes ...string,
 ) (*database.TLSMaterial, error) {
-	if db == nil {
+	if repo == nil {
 		return nil, errors.New("datasource: nil db")
 	}
 	if crypter == nil {
 		return nil, errors.New("datasource: nil crypter")
 	}
 	if len(purposes) == 0 {
-		var rows []DatabaseTLSMaterialModel
-		if err := db.WithContext(ctx).
-			Where("database_id = ?", datasourceID).
-			Limit(1).
-			Find(&rows).Error; err != nil {
+		row, err := repo.TLSMaterial(ctx, datasourceID)
+		if err != nil {
 			return nil, fmt.Errorf("datasource: query tls material failed: %w", err)
 		}
-		if len(rows) == 0 {
+		if row == nil {
 			return nil, nil
 		}
-		return OpenTLSEnvelope(crypter, &rows[0])
+		return OpenTLSEnvelope(crypter, row)
 	}
 	for _, purpose := range purposes {
 		if purpose == "" {
 			continue
 		}
-		var rows []DatabaseTLSMaterialModel
-		if err := db.WithContext(ctx).
-			Where("database_id = ? and purpose = ?", datasourceID, purpose).
-			Limit(1).
-			Find(&rows).Error; err != nil {
+		row, err := repo.TLSMaterialForPurpose(ctx, datasourceID, purpose)
+		if err != nil {
 			return nil, fmt.Errorf("datasource: query tls material failed: %w", err)
 		}
-		if len(rows) == 0 {
+		if row == nil {
 			continue
 		}
-		return OpenTLSEnvelope(crypter, &rows[0])
+		return OpenTLSEnvelope(crypter, row)
 	}
 	return nil, nil
 }

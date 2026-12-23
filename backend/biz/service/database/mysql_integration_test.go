@@ -4,6 +4,7 @@ package database
 
 import (
 	"context"
+	databasemodel "github.com/acorndb/portcullis/backend/internal/models/database"
 	"testing"
 	"time"
 
@@ -112,7 +113,7 @@ func TestListSearchMySQL(t *testing.T) {
 		}
 	}
 
-	svc := &Service{db: db}
+	svc := &Service{repo: databasemodel.NewRepository(db)}
 	items, _, err := svc.List(context.Background(), 50, "", "SHOP", ListFilters{})
 	if err != nil {
 		t.Fatalf("List with search: %v", err)

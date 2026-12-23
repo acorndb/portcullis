@@ -13,9 +13,9 @@ import (
 	"github.com/acorndb/portcullis/backend/internal/authorization/auditlog"
 	"github.com/acorndb/portcullis/backend/internal/crypto"
 	bizerr "github.com/acorndb/portcullis/backend/internal/errors"
+	databasemodel "github.com/acorndb/portcullis/backend/internal/models/database"
 	"github.com/acorndb/portcullis/backend/pkg/dbtx"
 	"github.com/acorndb/portcullis/backend/pkg/ptr"
-	"gorm.io/gorm"
 )
 
 // UnmarshalJSON distinguishes omitted (not called), null, and object states.
@@ -74,11 +74,11 @@ func cloneCapabilitiesView(in *CapabilitiesView) CapabilitiesView {
 }
 
 // NewService constructs a Service.
-func NewService(db *gorm.DB, factory *Factory, crypter *crypto.Crypter, audit *auditlog.Recorder) (*Service, error) {
-	if db == nil || factory == nil || crypter == nil || audit == nil {
+func NewService(repo *databasemodel.Repo, factory *Factory, crypter *crypto.Crypter, audit *auditlog.Recorder) (*Service, error) {
+	if repo == nil || factory == nil || crypter == nil || audit == nil {
 		return nil, errors.New("datasource: nil dependency")
 	}
-	return &Service{db: db, factory: factory, crypter: crypter, audit: audit}, nil
+	return &Service{repo: repo, factory: factory, crypter: crypter, audit: audit}, nil
 }
 
 // Recorder returns the attached auditlog.Recorder.
@@ -169,20 +169,17 @@ func (s *Service) sealCredential(datasourceID int64, purpose, username, password
 // Three explicit modes: replace (new SecretInput); reuse (cross-purpose reference to an old row's password +
 // new purpose's username); keep (self-reference — copies the complete credential including username from the
 // old row of the same purpose; valid only when the old row exists, never on Create).
-func (s *Service) replaceCredentials(ctx context.Context, tx *gorm.DB, dsID int64, inputs []CredentialInput) error {
+func (s *Service) replaceCredentials(ctx context.Context, tx *databasemodel.Tx, dsID int64, inputs []CredentialInput) error {
 	// Load currently enabled credentials (source for keep and reuse).
-	var existing []DatabaseCredentialModel
-	if err := tx.WithContext(ctx).
-		Where("database_id = ? and enabled = true", dsID).Find(&existing).Error; err != nil {
+	existing, err := tx.ListEnabledCredentials(ctx, dsID)
+	if err != nil {
 		return err
 	}
 	existingByPurpose := map[string]*DatabaseCredentialModel{}
 	for i := range existing {
 		existingByPurpose[existing[i].Purpose] = &existing[i]
 	}
-	if err := tx.WithContext(ctx).Model(&DatabaseCredentialModel{}).
-		Where("database_id = ? and enabled = true", dsID).
-		Update("enabled", false).Error; err != nil {
+	if err := tx.DisableEnabledCredentials(ctx, dsID); err != nil {
 		return err
 	}
 	for _, in := range inputs {
@@ -216,7 +213,7 @@ func (s *Service) replaceCredentials(ctx context.Context, tx *gorm.DB, dsID int6
 		if err != nil {
 			return err
 		}
-		if err := tx.WithContext(ctx).Create(row).Error; err != nil {
+		if err := tx.CreateCredential(ctx, row); err != nil {
 			if dbtx.IsUniqueViolation(err) {
 				return bizerr.ErrAlreadyExists
 			}
@@ -276,9 +273,9 @@ func (s *Service) openTLSBundleRaw(m *DatabaseTLSMaterialModel) ([]byte, error) 
 // row — silently downgrading connections to plaintext while tls_verified stays true; re-sealing prevents this
 // downgrade. No-op when no material exists; fails closed if existing rows cannot be decrypted (consistent with
 // runtime read behavior: decryption failure = datasource unavailable, never falling back to plaintext).
-func (s *Service) keepTLSMaterials(ctx context.Context, tx *gorm.DB, dsID int64, inputs []CredentialInput) error {
-	var rows []DatabaseTLSMaterialModel
-	if err := tx.WithContext(ctx).Where("database_id = ?", dsID).Find(&rows).Error; err != nil {
+func (s *Service) keepTLSMaterials(ctx context.Context, tx *databasemodel.Tx, dsID int64, inputs []CredentialInput) error {
+	rows, err := tx.ListTLSMaterials(ctx, dsID)
+	if err != nil {
 		return err
 	}
 	if len(rows) == 0 {
@@ -288,8 +285,7 @@ func (s *Service) keepTLSMaterials(ctx context.Context, tx *gorm.DB, dsID int64,
 	if err != nil {
 		return fmt.Errorf("datasource: tls material unreadable")
 	}
-	if err := tx.WithContext(ctx).
-		Where("database_id = ?", dsID).Delete(&DatabaseTLSMaterialModel{}).Error; err != nil {
+	if err := tx.DeleteTLSMaterials(ctx, dsID); err != nil {
 		return err
 	}
 	for _, in := range inputs {
@@ -297,7 +293,7 @@ func (s *Service) keepTLSMaterials(ctx context.Context, tx *gorm.DB, dsID int64,
 		if err != nil {
 			return err
 		}
-		if err := tx.WithContext(ctx).Create(row).Error; err != nil {
+		if err := tx.CreateTLSMaterial(ctx, row); err != nil {
 			return err
 		}
 	}
@@ -307,11 +303,10 @@ func (s *Service) keepTLSMaterials(ctx context.Context, tx *gorm.DB, dsID int64,
 // replaceTLSMaterials deletes existing TLS material and re-seals from the replacement object (handling
 // replace/remove semantics; 'keep' is handled by keepTLSMaterials). Because connections read by
 // (datasource_id, purpose), the same material is sealed into one row per credential purpose in the current write.
-// Concatenation order is canonical: CA chain -> client certificate -> client private key (splitTLSMaterial
+// Concatenation order is canonical: CA chain -> client certificate -> client private key (SplitTLSMaterial
 // treats the last certificate block as the client certificate when a private key is present, and puts the rest into RootCAs).
-func (s *Service) replaceTLSMaterials(ctx context.Context, tx *gorm.DB, dsID int64, inputs []CredentialInput, tls *TLSInput) error {
-	if err := tx.WithContext(ctx).
-		Where("database_id = ?", dsID).Delete(&DatabaseTLSMaterialModel{}).Error; err != nil {
+func (s *Service) replaceTLSMaterials(ctx context.Context, tx *databasemodel.Tx, dsID int64, inputs []CredentialInput, tls *TLSInput) error {
+	if err := tx.DeleteTLSMaterials(ctx, dsID); err != nil {
 		return err
 	}
 	if tls == nil {
@@ -329,7 +324,7 @@ func (s *Service) replaceTLSMaterials(ctx context.Context, tx *gorm.DB, dsID int
 		if err != nil {
 			return err
 		}
-		if err := tx.WithContext(ctx).Create(row).Error; err != nil {
+		if err := tx.CreateTLSMaterial(ctx, row); err != nil {
 			return err
 		}
 	}

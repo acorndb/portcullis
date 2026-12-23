@@ -13,12 +13,9 @@ import (
 	"sync"
 	"time"
 
-	"gorm.io/gorm"
-
 	"github.com/acorndb/portcullis/backend/internal/authorization/auditlog"
 	"github.com/acorndb/portcullis/backend/internal/crypto"
-	settingsmodel "github.com/acorndb/portcullis/backend/internal/models/settings"
-	"github.com/acorndb/portcullis/backend/pkg/dbtx"
+	"github.com/acorndb/portcullis/backend/internal/models/query"
 )
 
 // Actor represents the command initiator (session identity snapshot).
@@ -33,10 +30,10 @@ type Actor struct {
 
 // Services aggregates dependencies for the Query domain.
 type Services struct {
-	// DB is the MySQL metadata store that owns the database-scoped query state
-	// (t_query_sessions, t_query_session_capabilities, t_query_executions,
+	// DB is the MySQL metadata repository that owns the database-scoped query
+	// state (t_query_sessions, t_query_session_capabilities, t_query_executions,
 	// t_query_cursors).
-	DB      *gorm.DB
+	DB      *query.Repo
 	Crypter *crypto.Crypter
 	// Recorder writes audit/domain/outbox events. Callers pass a nil transaction
 	// for MySQL state writes so the event write runs outside the state transaction.
@@ -50,10 +47,10 @@ type Services struct {
 	// UserDirectory resolves user existence in the active identity store; nil
 	// falls back to the MySQL users table.
 	UserDirectory UserDirectory
-	// MetadataDB is the MySQL database identity store (t_databases and the
+	// MetadataDB is the MySQL database identity repository (t_databases and the
 	// t_database_* credential/TLS tables). Nil falls back to DB for v4-only
 	// test wiring.
-	MetadataDB *gorm.DB
+	MetadataDB *query.Repo
 	// instance identifies this process instance (for cursor Owner affinity).
 	instance string
 	// cursorIdle is the cursor idle timeout (defaults to 10 minutes; injectable for tests).
@@ -82,8 +79,8 @@ type UserDirectory interface {
 	IsBuiltinAdmin(ctx context.Context, userID int64) (bool, error)
 }
 
-// metadataDB returns the MySQL identity store.
-func (s *Services) metadataDB() *gorm.DB {
+// metadataDB returns the MySQL identity repository.
+func (s *Services) metadataDB() *query.Repo {
 	if s.MetadataDB != nil {
 		return s.MetadataDB
 	}
@@ -91,13 +88,13 @@ func (s *Services) metadataDB() *gorm.DB {
 }
 
 // NewServices constructs the Query domain application services.
-func NewServices(db *gorm.DB, crypter *crypto.Crypter, recorder *auditlog.Recorder) (*Services, error) {
-	if db == nil || crypter == nil || recorder == nil {
+func NewServices(repo *query.Repo, crypter *crypto.Crypter, recorder *auditlog.Recorder) (*Services, error) {
+	if repo == nil || crypter == nil || recorder == nil {
 		return nil, errors.New("query: nil service dependency")
 	}
 	host, _ := os.Hostname()
 	return &Services{
-		DB: db, Crypter: crypter, Recorder: recorder,
+		DB: repo, Crypter: crypter, Recorder: recorder,
 		instance:              fmt.Sprintf("%s/%d", host, os.Getpid()),
 		cursorIdle:            10 * time.Minute,
 		cursorEvictMinIdle:    defaultCursorEvictMinIdle,
@@ -143,8 +140,8 @@ func (s *Services) now() time.Time {
 	return s.nowFunc().UTC()
 }
 
-func (s *Services) serializable(ctx context.Context, fn func(tx *gorm.DB) error) error {
-	return dbtx.Serializable(ctx, s.DB, fn)
+func (s *Services) serializable(ctx context.Context, fn func(tx *query.Tx) error) error {
+	return s.DB.Serializable(ctx, fn)
 }
 
 // ---- Domain events (frozen surface in repository-event-routing) ----
@@ -156,9 +153,9 @@ const (
 )
 
 // emitQueryEvent writes a query domain event (with subject = aggregate/{uuid}).
-func (s *Services) emitQueryEvent(ctx context.Context, tx *gorm.DB, internalType, subject string,
+func (s *Services) emitQueryEvent(ctx context.Context, tx *query.Tx, internalType, subject string,
 	actor Actor, data any) error {
-	return s.Recorder.EmitPayload(ctx, tx, internalType, subject, auditlog.UserActor(actor.UserID, actor.Username), data)
+	return s.Recorder.EmitPayload(ctx, tx.DB(), internalType, subject, auditlog.UserActor(actor.UserID, actor.Username), data)
 }
 
 // ---- Cryptographic helpers (HMAC contract surface) ----
@@ -188,17 +185,18 @@ type querySettings struct {
 }
 
 // loadQuerySettings loads query namespace settings (returning defaults when missing or failing safe to defaults on corruption).
-func (s *Services) loadQuerySettings(ctx context.Context, db *gorm.DB) querySettings {
+func (s *Services) loadQuerySettings(ctx context.Context) querySettings {
 	q := querySettings{
 		ApprovalEnabled:                true,
 		DefaultTimeoutMS:               30000,
 		MaximumApprovedDurationMinutes: 43200,
 		MaxResultRows:                  1000,
 	}
-	if s.MetadataDB != nil {
-		db = s.MetadataDB
+	repo := s.metadataDB()
+	if repo == nil {
+		return q
 	}
-	raw, err := settingsmodel.ReadNamespace(ctx, db, "query")
+	raw, err := repo.ReadSettingNamespace(ctx, "query")
 	if err != nil || len(raw) == 0 {
 		return q
 	}

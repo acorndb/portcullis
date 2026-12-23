@@ -7,9 +7,7 @@ import (
 	"errors"
 	"time"
 
-	"gorm.io/gorm"
-
-	settingsmodel "github.com/acorndb/portcullis/backend/internal/models/settings"
+	identitymodel "github.com/acorndb/portcullis/backend/internal/models/identity"
 	session "github.com/acorndb/portcullis/backend/internal/session"
 )
 
@@ -18,19 +16,19 @@ var ErrSessionInvalid = errors.New("identity: session invalid")
 
 // SessionStore is the production Session store implementation.
 type SessionStore struct {
-	db  *gorm.DB
-	ttl time.Duration
+	repo *identitymodel.Repo
+	ttl  time.Duration
 }
 
-// NewSessionStore constructs a Session Store over db; ttl must be positive.
-func NewSessionStore(db *gorm.DB, ttl time.Duration) (*SessionStore, error) {
-	if db == nil {
+// NewSessionStore constructs a Session Store over repo; ttl must be positive.
+func NewSessionStore(repo *identitymodel.Repo, ttl time.Duration) (*SessionStore, error) {
+	if repo == nil || repo.IsNil() {
 		return nil, errors.New("identity: nil db")
 	}
 	if ttl <= 0 {
 		return nil, errors.New("identity: session ttl must be positive")
 	}
-	return &SessionStore{db: db, ttl: ttl}, nil
+	return &SessionStore{repo: repo, ttl: ttl}, nil
 }
 
 // Get implements session.Store: looks up an active session by raw token.
@@ -39,16 +37,12 @@ func (s *SessionStore) Get(ctx context.Context, rawToken string) (*session.Sessi
 	if rawToken == "" {
 		return nil, session.ErrNotFound
 	}
-	var row AuthSessionModel
-	err := s.db.WithContext(ctx).Table(settingsmodel.Table(s.db, "auth_sessions")).
-		Where("token_hash = ? and revoked_at is null and expires_at > now()", TokenHash(rawToken)).
-		First(&row).Error
+	row, err := s.repo.FindActiveSessionByTokenHash(ctx, TokenHash(rawToken))
 	if err != nil {
 		return nil, session.ErrNotFound
 	}
-	var user UserModel
-	if err := s.db.WithContext(ctx).Table(settingsmodel.Table(s.db, "users")).Select("id", "username", "is_builtin_admin", "role").
-		Where("id = ?", row.UserID).First(&user).Error; err != nil {
+	user, err := s.repo.FindSessionUser(ctx, row.UserID)
+	if err != nil {
 		return nil, session.ErrNotFound
 	}
 	role := user.Role
@@ -66,10 +60,7 @@ func (s *SessionStore) Get(ctx context.Context, rawToken string) (*session.Sessi
 
 // CSRFHashByToken returns the CSRF token hash for the session matching rawToken, used by CSRF middleware.
 func (s *SessionStore) CSRFHashByToken(ctx context.Context, rawToken string) (string, error) {
-	var row AuthSessionModel
-	err := s.db.WithContext(ctx).Table(settingsmodel.Table(s.db, "auth_sessions")).
-		Where("token_hash = ? and revoked_at is null and expires_at > now()", TokenHash(rawToken)).
-		First(&row).Error
+	row, err := s.repo.FindActiveSessionByTokenHash(ctx, TokenHash(rawToken))
 	if err != nil {
 		return "", session.ErrNotFound
 	}
@@ -96,7 +87,7 @@ func (s *SessionStore) IssueSession(ctx context.Context, userID int64) (id int64
 		LastSeenAt: now,
 		ExpiresAt:  expiresAt,
 	}
-	if err := s.db.WithContext(ctx).Table(settingsmodel.Table(s.db, "auth_sessions")).Create(&row).Error; err != nil {
+	if err := s.repo.CreateAuthSession(ctx, &row); err != nil {
 		return 0, "", "", time.Time{}, err
 	}
 	return row.ID, token, csrf, expiresAt, nil
@@ -105,21 +96,11 @@ func (s *SessionStore) IssueSession(ctx context.Context, userID int64) (id int64
 // RevokeByToken revokes the session matching rawToken (logout).
 func (s *SessionStore) RevokeByToken(ctx context.Context, rawToken, reason string) error {
 	now := time.Now().UTC()
-	return s.db.WithContext(ctx).
-		Table(settingsmodel.Table(s.db, "auth_sessions")).
-		Where("token_hash = ? and revoked_at is null", TokenHash(rawToken)).
-		Updates(map[string]any{"revoked_at": now, "revoke_reason": reason}).Error
+	return s.repo.RevokeSessionsByTokenHash(ctx, TokenHash(rawToken), now, reason)
 }
 
 // RevokeByUser revokes all active sessions for a user (user deletion, admin password reset).
-func (s *SessionStore) RevokeByUser(ctx context.Context, tx *gorm.DB, userID int64, reason string) error {
-	writer := s.db
-	if tx != nil {
-		writer = tx
-	}
+func (s *SessionStore) RevokeByUser(ctx context.Context, tx *identitymodel.Tx, userID int64, reason string) error {
 	now := time.Now().UTC()
-	return writer.WithContext(ctx).
-		Table(settingsmodel.Table(writer, "auth_sessions")).
-		Where("user_id = ? and revoked_at is null", userID).
-		Updates(map[string]any{"revoked_at": now, "revoke_reason": reason}).Error
+	return s.repo.RevokeSessionsByUser(ctx, tx, userID, reason, now)
 }

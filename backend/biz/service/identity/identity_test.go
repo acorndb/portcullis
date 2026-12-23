@@ -19,6 +19,7 @@ import (
 	"github.com/acorndb/portcullis/backend/internal/authorization/auditlog"
 	"github.com/acorndb/portcullis/backend/internal/crypto"
 	bizerr "github.com/acorndb/portcullis/backend/internal/errors"
+	identitymodel "github.com/acorndb/portcullis/backend/internal/models/identity"
 	"github.com/acorndb/portcullis/backend/internal/testkit"
 )
 
@@ -343,7 +344,8 @@ func TestLoginLocalMapsSemaphoreBusyToRateLimitedWithoutAdminLockout(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	sessions, err := NewSessionStore(db, DefaultSessionTTL)
+	repo := identitymodel.NewRepository(db)
+	sessions, err := NewSessionStore(repo, DefaultSessionTTL)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -351,7 +353,7 @@ func TestLoginLocalMapsSemaphoreBusyToRateLimitedWithoutAdminLockout(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc, err := NewService(db, sessions, nil, recorder)
+	svc, err := NewService(repo, sessions, nil, recorder)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -423,7 +425,8 @@ func TestChangeMyPasswordBusyAvoidsTxLock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sessions, err := NewSessionStore(db, DefaultSessionTTL)
+	repo := identitymodel.NewRepository(db)
+	sessions, err := NewSessionStore(repo, DefaultSessionTTL)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -431,7 +434,7 @@ func TestChangeMyPasswordBusyAvoidsTxLock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc, err := NewService(db, sessions, nil, recorder)
+	svc, err := NewService(repo, sessions, nil, recorder)
 	if err != nil {
 		t.Fatal(err)
 	}

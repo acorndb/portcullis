@@ -11,6 +11,7 @@ import (
 	"github.com/acorndb/portcullis/backend/internal/testenv"
 
 	"github.com/acorndb/portcullis/backend/biz/service/identity"
+	identitymodel "github.com/acorndb/portcullis/backend/internal/models/identity"
 )
 
 const identityMySQLDDL = `
@@ -214,11 +215,12 @@ func TestIdentityMySQLRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("audit recorder: %v", err)
 	}
-	sessions, err := identity.NewSessionStore(db, time.Hour)
+	repo := identitymodel.NewRepository(db)
+	sessions, err := identity.NewSessionStore(repo, time.Hour)
 	if err != nil {
 		t.Fatalf("session store: %v", err)
 	}
-	svc, err := identity.NewService(db, sessions, nil, recorder)
+	svc, err := identity.NewService(repo, sessions, nil, recorder)
 	if err != nil {
 		t.Fatalf("identity service: %v", err)
 	}

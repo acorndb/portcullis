@@ -26,6 +26,8 @@ import (
 	assistantmodel "github.com/acorndb/portcullis/backend/internal/models/assistant"
 	catalogmodel "github.com/acorndb/portcullis/backend/internal/models/catalog"
 	databasemodel "github.com/acorndb/portcullis/backend/internal/models/database"
+	diagnosticsmodel "github.com/acorndb/portcullis/backend/internal/models/diagnostics"
+	querymodel "github.com/acorndb/portcullis/backend/internal/models/query"
 	settingsmodel "github.com/acorndb/portcullis/backend/internal/models/settings"
 	workordermodel "github.com/acorndb/portcullis/backend/internal/models/workorder"
 	"github.com/acorndb/portcullis/backend/internal/realtime"
@@ -57,11 +59,32 @@ func deriveDomains(deps *ServeDeps, strict bool) error {
 	if deps.RealtimeHub == nil {
 		deps.RealtimeHub = realtime.NewHub()
 	}
+	deriveAnnouncement(deps)
+	deriveCatalog(deps)
+	// The unified work-order surface needs the MySQL store plus its directory
+	// dependencies; it stays unmounted when any of them is absent.
+	deriveWorkOrder(deps)
+	deriveSettings(deps)
+	if err := deriveQuery(deps, strict); err != nil {
+		return err
+	}
+	if err := deriveAssistant(deps, strict); err != nil {
+		return err
+	}
+	return deriveDiagnostics(deps, strict)
+}
+
+// deriveAnnouncement wires the announcement domain when the MySQL metadata store is present.
+func deriveAnnouncement(deps *ServeDeps) {
 	// Announcements live in the MySQL metadata store; without a pool the domain
 	// stays absent and the /api/v1 announcement routes are not mounted.
 	if deps.Announcement == nil && deps.MetadataMySQL != nil {
 		deps.Announcement = announcementsvc.New(announcementmodel.NewRepository(deps.MetadataMySQL))
 	}
+}
+
+// deriveCatalog wires the database-detail catalog reads when the MySQL metadata store is present.
+func deriveCatalog(deps *ServeDeps) {
 	// The database-detail catalog reads (members, table statistics) live in the
 	// same store; the databases handler fails closed with 503 when it is absent.
 	if deps.Catalog == nil && deps.MetadataMySQL != nil {
@@ -71,9 +94,10 @@ func deriveDomains(deps *ServeDeps, strict bool) error {
 		}
 		deps.Catalog = catalogsvc.New(catalogmodel.NewRepository(deps.MetadataMySQL), users)
 	}
-	// The unified work-order surface needs the MySQL store plus its directory
-	// dependencies; it stays unmounted when any of them is absent.
-	deriveWorkOrder(deps)
+}
+
+// deriveSettings wires the settings API and propagates it to the platform deps.
+func deriveSettings(deps *ServeDeps) {
 	if deps.Settings == nil && deps.Platform != nil && deps.MetadataMySQL != nil {
 		repo := settingsmodel.NewRepository(deps.MetadataMySQL)
 		deps.Settings = &settingsapi.Deps{Settings: settings.New(repo, deps.Platform.Crypter)}
@@ -81,9 +105,13 @@ func deriveDomains(deps *ServeDeps, strict bool) error {
 	if deps.Platform != nil && deps.Settings != nil {
 		deps.Platform.Settings = deps.Settings.Settings
 	}
+}
+
+// deriveQuery wires the query service and attaches its metadata-backed collaborators.
+func deriveQuery(deps *ServeDeps, strict bool) error {
 	if deps.Query == nil && deps.Platform != nil && deps.MetadataMySQL != nil {
 		core := deps.Platform.Core()
-		query, err := queryapp.NewServices(deps.MetadataMySQL, core.Crypter, deps.MetadataRecorder)
+		query, err := queryapp.NewServices(querymodel.NewRepository(deps.MetadataMySQL), core.Crypter, deps.MetadataRecorder)
 		if err != nil {
 			if strict {
 				return fmt.Errorf("app: build query services: %w", err)
@@ -102,8 +130,13 @@ func deriveDomains(deps *ServeDeps, strict bool) error {
 		deps.Query.UserDirectory = identityUserDirectory{identity: deps.Platform.Identity}
 	}
 	if deps.Query != nil && deps.MetadataMySQL != nil {
-		deps.Query.MetadataDB = deps.MetadataMySQL
+		deps.Query.MetadataDB = querymodel.NewRepository(deps.MetadataMySQL)
 	}
+	return nil
+}
+
+// deriveAssistant wires the assistant service and its directory collaborators.
+func deriveAssistant(deps *ServeDeps, strict bool) error {
 	if deps.Assistant == nil && deps.Platform != nil && deps.MetadataMySQL != nil {
 		core := deps.Platform.Core()
 		dbRepo := databasemodel.NewRepository(deps.MetadataMySQL)
@@ -134,10 +167,15 @@ func deriveDomains(deps *ServeDeps, strict bool) error {
 			deps.Assistant = asst
 		}
 	}
+	return nil
+}
+
+// deriveDiagnostics wires the diagnostics service and attaches its metadata store.
+func deriveDiagnostics(deps *ServeDeps, strict bool) error {
 	if deps.Diagnostics == nil && deps.Platform != nil && deps.MetadataMySQL != nil {
 		core := deps.Platform.Core()
 		recorder := deps.MetadataRecorder
-		diag, err := diagapp.NewServices(deps.MetadataMySQL, core.Crypter, recorder)
+		diag, err := diagapp.NewServices(diagnosticsmodel.NewRepository(deps.MetadataMySQL), core.Crypter, recorder)
 		if err != nil {
 			if strict {
 				return fmt.Errorf("app: build diagnostics services: %w", err)
@@ -148,7 +186,7 @@ func deriveDomains(deps *ServeDeps, strict bool) error {
 		}
 	}
 	if deps.Diagnostics != nil && deps.MetadataMySQL != nil {
-		deps.Diagnostics.SetMetadataDB(deps.MetadataMySQL)
+		deps.Diagnostics.SetMetadataDB(diagnosticsmodel.NewRepository(deps.MetadataMySQL))
 	}
 	return nil
 }
