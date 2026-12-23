@@ -67,17 +67,18 @@ function SidebarGroupSection({ group }: { group: NavGroup }) {
     writeCollapsedGroups(nextStored);
   };
 
+  const topLevel = group.labelKey === undefined;
   return (
-    <SidebarGroup>
-      {group.labelKey === undefined ? null : (
-        <SidebarGroupLabel className="p-0">
+    <SidebarGroup className={topLevel ? "pb-0" : undefined}>
+      {topLevel ? null : (
+        <SidebarGroupLabel className="p-0 text-[11px] font-semibold tracking-wide text-sidebar-foreground/60 uppercase">
           <button
             type="button"
             onClick={toggle}
             aria-expanded={!collapsed}
             className="hover:text-foreground flex w-full items-center justify-between gap-2 rounded-md px-2 py-1 text-left"
           >
-            <span>{t(group.labelKey)}</span>
+            <span>{t(group.labelKey ?? "")}</span>
             <ChevronDown
               className={cn(
                 "size-3.5 shrink-0 transition-transform duration-150",
@@ -90,39 +91,59 @@ function SidebarGroupSection({ group }: { group: NavGroup }) {
       )}
       {collapsed ? null : (
         <SidebarGroupContent>
-          <SidebarMenu>
-            {group.items.map((item) => {
-              const label = t(item.labelKey);
-              if (item.disabled) {
+          <div
+            className={cn(
+              topLevel
+                ? undefined
+                : "border-sidebar-border/80 ml-2.5 border-l pl-2.5 group-data-[collapsible=icon]:ml-0 group-data-[collapsible=icon]:border-l-0 group-data-[collapsible=icon]:pl-0",
+            )}
+          >
+            <SidebarMenu>
+              {group.items.map((item) => {
+                const label = t(item.labelKey);
+                if (item.disabled) {
+                  return (
+                    <SidebarMenuItem key={item.to}>
+                      <SidebarMenuButton
+                        disabled
+                        title={t("nav.pending")}
+                        className="hover:bg-transparent cursor-not-allowed opacity-50"
+                      >
+                        <item.icon />
+                        <span className="hide-menu">{label}</span>
+                      </SidebarMenuButton>
+                    </SidebarMenuItem>
+                  );
+                }
                 return (
                   <SidebarMenuItem key={item.to}>
                     <SidebarMenuButton
-                      disabled
-                      title={t("nav.pending")}
-                      className="hover:bg-transparent cursor-not-allowed opacity-50"
+                      render={<Link to={item.to} />}
+                      isActive={isNavItemActive(item, pathname)}
+                      className={
+                        topLevel
+                          ? "h-9 px-2.5 text-[13px] font-semibold group-data-[collapsible=icon]:size-8! group-data-[collapsible=icon]:p-2! [&_svg]:size-[18px]"
+                          : undefined
+                      }
                     >
                       <item.icon />
+                      {/* hide-menu lets the icon-mode hover expansion re-show the label */}
                       <span className="hide-menu">{label}</span>
                     </SidebarMenuButton>
                   </SidebarMenuItem>
                 );
-              }
-              return (
-                <SidebarMenuItem key={item.to}>
-                  <SidebarMenuButton
-                    render={<Link to={item.to} />}
-                    isActive={isNavItemActive(item, pathname)}
-                  >
-                    <item.icon />
-                    {/* hide-menu lets the icon-mode hover expansion re-show the label */}
-                    <span className="hide-menu">{label}</span>
-                  </SidebarMenuButton>
-                </SidebarMenuItem>
-              );
-            })}
-          </SidebarMenu>
+              })}
+            </SidebarMenu>
+          </div>
         </SidebarGroupContent>
       )}
+      {topLevel ? (
+        <div
+          role="separator"
+          data-slot="sidebar-top-separator"
+          className="bg-sidebar-border mx-2 mt-1 mb-0.5 h-px shrink-0 group-data-[collapsible=icon]:mx-2"
+        />
+      ) : null}
     </SidebarGroup>
   );
 }
