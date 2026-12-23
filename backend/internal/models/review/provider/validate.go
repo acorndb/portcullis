@@ -21,6 +21,31 @@ var (
 
 // ValidateOutput verifies all required fields, bounds, unique keys, and fact_basis invariants on r.
 func ValidateOutput(r *Response, expectRunID string) error {
+	if err := validateResponseHeader(r, expectRunID); err != nil {
+		return err
+	}
+	if len(r.Findings) > 1000 {
+		return fmt.Errorf("findings exceed 1000")
+	}
+	seenKeys := map[string]bool{}
+	for i, f := range r.Findings {
+		if err := validateFinding(i, f, seenKeys); err != nil {
+			return err
+		}
+	}
+	if len(r.ToolRequests) > 100 {
+		return fmt.Errorf("tool_requests exceed 100")
+	}
+	seenCallIDs := map[string]bool{}
+	for i, tr := range r.ToolRequests {
+		if err := validateToolRequest(i, tr, seenCallIDs); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateResponseHeader(r *Response, expectRunID string) error {
 	if r.SchemaVersion != 1 {
 		return fmt.Errorf("schema_version must be 1, got %d", r.SchemaVersion)
 	}
@@ -33,64 +58,60 @@ func ValidateOutput(r *Response, expectRunID string) error {
 	if n := utf8.RuneCountInString(r.Summary); n < 1 || n > 4000 {
 		return fmt.Errorf("summary length %d out of range", n)
 	}
-	if len(r.Findings) > 1000 {
-		return fmt.Errorf("findings exceed 1000")
+	return nil
+}
+
+func validateFinding(i int, f Finding, seenKeys map[string]bool) error {
+	if !validFindingKey(f.FindingKey) {
+		return fmt.Errorf("findings[%d].finding_key %q invalid", i, f.FindingKey)
 	}
-	seenKeys := map[string]bool{}
-	for i, f := range r.Findings {
-		if !validFindingKey(f.FindingKey) {
-			return fmt.Errorf("findings[%d].finding_key %q invalid", i, f.FindingKey)
-		}
-		if seenKeys[f.FindingKey] {
-			return fmt.Errorf("findings[%d].finding_key duplicate", i)
-		}
-		seenKeys[f.FindingKey] = true
-		if !categorySet[f.Category] {
-			return fmt.Errorf("findings[%d].category %q invalid", i, f.Category)
-		}
-		if !severitySet[f.Severity] {
-			return fmt.Errorf("findings[%d].severity %q invalid", i, f.Severity)
-		}
-		if n := utf8.RuneCountInString(f.Title); n < 1 || n > 200 {
-			return fmt.Errorf("findings[%d].title length out of range", i)
-		}
-		if n := utf8.RuneCountInString(f.Message); n < 1 || n > 4000 {
-			return fmt.Errorf("findings[%d].message length out of range", i)
-		}
-		if utf8.RuneCountInString(f.Suggestion) > 4000 {
-			return fmt.Errorf("findings[%d].suggestion too long", i)
-		}
-		if len(f.FingerprintGroupIDs) < 1 || len(f.FingerprintGroupIDs) > 1000 || !uniqueStrings(f.FingerprintGroupIDs) {
-			return fmt.Errorf("findings[%d].fingerprint_group_ids invalid", i)
-		}
-		if len(f.EvidenceIDs) > 100 || !uniqueStrings(f.EvidenceIDs) {
-			return fmt.Errorf("findings[%d].evidence_ids invalid", i)
-		}
-		if !factBasisSet[f.FactBasis] {
-			return fmt.Errorf("findings[%d].fact_basis %q invalid", i, f.FactBasis)
-		}
-		if f.FactBasis == "evidence" && len(f.EvidenceIDs) < 1 {
-			return fmt.Errorf("findings[%d] evidence basis without evidence_ids", i)
-		}
-		if f.FactBasis == "model_only" && len(f.EvidenceIDs) != 0 {
-			return fmt.Errorf("findings[%d] model_only basis cites evidence", i)
-		}
+	if seenKeys[f.FindingKey] {
+		return fmt.Errorf("findings[%d].finding_key duplicate", i)
 	}
-	if len(r.ToolRequests) > 100 {
-		return fmt.Errorf("tool_requests exceed 100")
+	seenKeys[f.FindingKey] = true
+	if !categorySet[f.Category] {
+		return fmt.Errorf("findings[%d].category %q invalid", i, f.Category)
 	}
-	seenCallIDs := map[string]bool{}
-	for i, tr := range r.ToolRequests {
-		if _, err := uuid.Parse(tr.ToolCallID); err != nil {
-			return fmt.Errorf("tool_requests[%d].tool_call_id not a uuid", i)
-		}
-		if seenCallIDs[tr.ToolCallID] {
-			return fmt.Errorf("tool_requests[%d].tool_call_id duplicate", i)
-		}
-		seenCallIDs[tr.ToolCallID] = true
-		if !validToolName(tr.ToolName) {
-			return fmt.Errorf("tool_requests[%d].tool_name %q invalid", i, tr.ToolName)
-		}
+	if !severitySet[f.Severity] {
+		return fmt.Errorf("findings[%d].severity %q invalid", i, f.Severity)
+	}
+	if n := utf8.RuneCountInString(f.Title); n < 1 || n > 200 {
+		return fmt.Errorf("findings[%d].title length out of range", i)
+	}
+	if n := utf8.RuneCountInString(f.Message); n < 1 || n > 4000 {
+		return fmt.Errorf("findings[%d].message length out of range", i)
+	}
+	if utf8.RuneCountInString(f.Suggestion) > 4000 {
+		return fmt.Errorf("findings[%d].suggestion too long", i)
+	}
+	if len(f.FingerprintGroupIDs) < 1 || len(f.FingerprintGroupIDs) > 1000 || !uniqueStrings(f.FingerprintGroupIDs) {
+		return fmt.Errorf("findings[%d].fingerprint_group_ids invalid", i)
+	}
+	if len(f.EvidenceIDs) > 100 || !uniqueStrings(f.EvidenceIDs) {
+		return fmt.Errorf("findings[%d].evidence_ids invalid", i)
+	}
+	if !factBasisSet[f.FactBasis] {
+		return fmt.Errorf("findings[%d].fact_basis %q invalid", i, f.FactBasis)
+	}
+	if f.FactBasis == "evidence" && len(f.EvidenceIDs) < 1 {
+		return fmt.Errorf("findings[%d] evidence basis without evidence_ids", i)
+	}
+	if f.FactBasis == "model_only" && len(f.EvidenceIDs) != 0 {
+		return fmt.Errorf("findings[%d] model_only basis cites evidence", i)
+	}
+	return nil
+}
+
+func validateToolRequest(i int, tr ToolRequest, seenCallIDs map[string]bool) error {
+	if _, err := uuid.Parse(tr.ToolCallID); err != nil {
+		return fmt.Errorf("tool_requests[%d].tool_call_id not a uuid", i)
+	}
+	if seenCallIDs[tr.ToolCallID] {
+		return fmt.Errorf("tool_requests[%d].tool_call_id duplicate", i)
+	}
+	seenCallIDs[tr.ToolCallID] = true
+	if !validToolName(tr.ToolName) {
+		return fmt.Errorf("tool_requests[%d].tool_name %q invalid", i, tr.ToolName)
 	}
 	return nil
 }

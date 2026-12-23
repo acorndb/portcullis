@@ -85,12 +85,9 @@ var (
 // replaces identifiers and literals with per-turn anonymous tokens and distinguishable typed
 // placeholders (:val_<kind>_<n>), and asserts zero leakage.
 func (s *TurnPrivacySession) AnonymizeSQL(sqlText string, profile fingerprint.Profile) (string, error) {
-	s.mu.Lock()
-	if s.released {
-		s.mu.Unlock()
-		return "", bizerr.AssistantAnonymizationFailed("session_released")
+	if err := s.ensureActive(); err != nil {
+		return "", err
 	}
-	s.mu.Unlock()
 
 	trimmed := strings.TrimSpace(sqlText)
 	if trimmed == "" {
@@ -110,92 +107,83 @@ func (s *TurnPrivacySession) AnonymizeSQL(sqlText string, profile fingerprint.Pr
 			s.addForbiddenLocked(c, "comment")
 		}
 	}
-
-	var parts []string
-	toks := lex.Tokens
-	for i := 0; i < len(toks); i++ {
-		t := toks[i]
-		if t.IsPunct(";") {
-			if i != len(toks)-1 {
-				s.mu.Unlock()
-				return "", bizerr.AssistantAnonymizationFailed("multi_statement_forbidden")
-			}
-			continue
-		}
-		switch t.Kind {
-		case fingerprint.TokString, fingerprint.TokDollarString:
-			vk := classifyStringValueKind(t.Text, t.Prefix)
-			ph, err := s.registerValueLocked(vk, t.Text)
-			if err != nil {
-				s.mu.Unlock()
-				return "", err
-			}
-			parts = append(parts, ph)
-		case fingerprint.TokNumber:
-			vk := classifyNumberValueKind(t.Text)
-			ph, err := s.registerValueLocked(vk, t.Text)
-			if err != nil {
-				s.mu.Unlock()
-				return "", err
-			}
-			parts = append(parts, ph)
-		case fingerprint.TokParam:
-			ph, err := s.registerValueLocked(ValString, t.Text)
-			if err != nil {
-				s.mu.Unlock()
-				return "", err
-			}
-			parts = append(parts, ph)
-		case fingerprint.TokQuotedIdent:
-			tok, err := s.anonymizeIdentifierContextualLocked(t.Text, toks, i)
-			if err != nil {
-				s.mu.Unlock()
-				return "", err
-			}
-			parts = append(parts, tok)
-		case fingerprint.TokWord:
-			low := strings.ToLower(t.Text)
-			if low == "null" {
-				parts = append(parts, "NULL")
-				continue
-			}
-			if low == "true" || low == "false" {
-				ph, err := s.registerValueLocked(ValBool, low)
-				if err != nil {
-					s.mu.Unlock()
-					return "", err
-				}
-				parts = append(parts, ph)
-				continue
-			}
-			if isAlreadyAnonTokenOrPlaceholder(low) {
-				parts = append(parts, low)
-				continue
-			}
-			if isSQLKeywordForAnon(low, toks, i) {
-				parts = append(parts, strings.ToUpper(low))
-				continue
-			}
-			tok, err := s.anonymizeIdentifierContextualLocked(t.Literal, toks, i)
-			if err != nil {
-				s.mu.Unlock()
-				return "", err
-			}
-			parts = append(parts, tok)
-		case fingerprint.TokPunct:
-			parts = append(parts, t.Text)
-		default:
-			s.mu.Unlock()
-			return "", bizerr.AssistantAnonymizationFailed("unknown_token_kind")
-		}
-	}
+	parts, err := s.anonymizeSQLTokensLocked(lex.Tokens)
 	s.mu.Unlock()
+	if err != nil {
+		return "", err
+	}
 
 	anonSQL := strings.Join(parts, " ")
 	if err := s.AssertZeroLeak(anonSQL); err != nil {
 		return "", err
 	}
 	return anonSQL, nil
+}
+
+func (s *TurnPrivacySession) ensureActive() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.released {
+		return bizerr.AssistantAnonymizationFailed("session_released")
+	}
+	return nil
+}
+
+func (s *TurnPrivacySession) anonymizeSQLTokensLocked(toks []fingerprint.Token) ([]string, error) {
+	parts := make([]string, 0, len(toks))
+	for i := 0; i < len(toks); i++ {
+		if toks[i].IsPunct(";") {
+			if i != len(toks)-1 {
+				return nil, bizerr.AssistantAnonymizationFailed("multi_statement_forbidden")
+			}
+			continue
+		}
+		tok, err := s.anonymizeSQLTokenLocked(toks, i)
+		if err != nil {
+			return nil, err
+		}
+		parts = append(parts, tok)
+	}
+	return parts, nil
+}
+
+func (s *TurnPrivacySession) anonymizeSQLTokenLocked(toks []fingerprint.Token, idx int) (string, error) {
+	t := toks[idx]
+	switch t.Kind {
+	case fingerprint.TokString, fingerprint.TokDollarString:
+		vk := classifyStringValueKind(t.Text, t.Prefix)
+		return s.registerValueLocked(vk, t.Text)
+	case fingerprint.TokNumber:
+		vk := classifyNumberValueKind(t.Text)
+		return s.registerValueLocked(vk, t.Text)
+	case fingerprint.TokParam:
+		return s.registerValueLocked(ValString, t.Text)
+	case fingerprint.TokQuotedIdent:
+		return s.anonymizeIdentifierContextualLocked(t.Text, toks, idx)
+	case fingerprint.TokWord:
+		return s.anonymizeSQLWordTokenLocked(t, toks, idx)
+	case fingerprint.TokPunct:
+		return t.Text, nil
+	default:
+		return "", bizerr.AssistantAnonymizationFailed("unknown_token_kind")
+	}
+}
+
+func (s *TurnPrivacySession) anonymizeSQLWordTokenLocked(t fingerprint.Token, toks []fingerprint.Token, idx int) (string, error) {
+	low := strings.ToLower(t.Text)
+	if low == "null" {
+		return "NULL", nil
+	}
+	if low == "true" || low == "false" {
+		return s.registerValueLocked(ValBool, low)
+	}
+	if isAlreadyAnonTokenOrPlaceholder(low) {
+		return low, nil
+	}
+	if isSQLKeywordForAnon(low, toks, idx) {
+		return strings.ToUpper(low), nil
+	}
+	return s.anonymizeIdentifierContextualLocked(t.Literal, toks, idx)
 }
 
 func (s *TurnPrivacySession) anonymizeText(text, credReason string, includeQuotesAndKV bool) (string, error) {
@@ -208,6 +196,16 @@ func (s *TurnPrivacySession) anonymizeText(text, credReason string, includeQuote
 		return "", bizerr.AssistantAnonymizationFailed("session_released")
 	}
 
+	out := s.anonymizeTextLocked(text, includeQuotesAndKV)
+	s.mu.Unlock()
+
+	if err := s.AssertZeroLeak(out); err != nil {
+		return "", err
+	}
+	return out, nil
+}
+
+func (s *TurnPrivacySession) anonymizeTextLocked(text string, includeQuotesAndKV bool) string {
 	out := text
 
 	// 1. UUIDs and timestamps
@@ -228,98 +226,120 @@ func (s *TurnPrivacySession) anonymizeText(text, credReason string, includeQuote
 
 	noTablesRegistered := len(s.authTables) == 0 && len(s.authSchemas) == 0
 	if includeQuotesAndKV {
-		// 2. Single-quoted and double-quoted business values (mapped to object tokens if matching a registered object name, otherwise :val_str_n)
-		replaceQuoted := func(inner string) string {
-			trimmed := strings.TrimSpace(inner)
-			if trimmed == "" {
-				return inner
-			}
-			lowTrimmed := strings.ToLower(trimmed)
-			if isAlreadyAnonTokenOrPlaceholder(lowTrimmed) || strings.Contains(lowTrimmed, ":val_") || (noTablesRegistered && isTrivialBooleanOrKeyword(lowTrimmed)) {
-				return trimmed
-			}
-			if tok := s.lookupRegisteredObjectTokenLocked(trimmed); tok != "" {
-				return tok
-			}
-			ph, err := s.registerValueLocked(ValString, trimmed)
-			if err != nil {
-				return inner
-			}
-			return ph
-		}
-		out = quotedSingleRe.ReplaceAllStringFunc(out, func(m string) string {
-			sub := quotedSingleRe.FindStringSubmatch(m)
-			if len(sub) < 2 {
-				return m
-			}
-			return replaceQuoted(sub[1])
-		})
-		out = quotedDoubleRe.ReplaceAllStringFunc(out, func(m string) string {
-			sub := quotedDoubleRe.FindStringSubmatch(m)
-			if len(sub) < 2 {
-				return m
-			}
-			return replaceQuoted(sub[1])
-		})
-		out = quotedChineseRe.ReplaceAllStringFunc(out, func(m string) string {
-			sub := quotedChineseRe.FindStringSubmatch(m)
-			if len(sub) < 2 {
-				return m
-			}
-			if !noTablesRegistered {
-				return replaceQuoted(sub[1])
-			}
-			trimmed := strings.TrimSpace(sub[1])
-			if tok := s.lookupRegisteredObjectTokenLocked(trimmed); tok != "" {
-				return tok
-			}
-			if ph, ok := s.valByKey[string(ValString)+"\x00"+trimmed]; ok {
-				return ph
-			}
-			return m
-		})
-
-		// 3. key=value patterns in natural language
-		out = kvValueRe.ReplaceAllStringFunc(out, func(m string) string {
-			sub := kvValueRe.FindStringSubmatch(m)
-			if len(sub) < 3 {
-				return m
-			}
-			lhs, rhs := sub[1], sub[2]
-			lowLhs := strings.ToLower(lhs)
-			lowRhs := strings.ToLower(rhs)
-			if isAlreadyAnonTokenOrPlaceholder(lowLhs) || strings.HasPrefix(lowLhs, "val_") {
-				return m
-			}
-			if isAlreadyAnonTokenOrPlaceholder(lowRhs) || strings.HasPrefix(lowRhs, "val_") || (noTablesRegistered && isTrivialBooleanOrKeyword(lowRhs)) || lowRhs == "true" || lowRhs == "false" || lowRhs == "null" || isSQLKeywordOrGeneric(lowRhs) {
-				return m
-			}
-			if tok := s.lookupRegisteredObjectTokenLocked(rhs); tok != "" {
-				return strings.Replace(m, rhs, tok, 1)
-			}
-			vk := ValString
-			if isDigitsOnly(rhs) {
-				vk = ValInt
-			} else if isDecimalNumber(rhs) {
-				vk = ValNum
-			}
-			ph, err := s.registerValueLocked(vk, rhs)
-			if err != nil {
-				return m
-			}
-			lhsAnon := lhs
-			if tok := s.lookupRegisteredObjectTokenLocked(lhs); tok != "" {
-				lhsAnon = tok
-			}
-			return lhsAnon + " = " + ph
-		})
+		out = s.replaceQuotedAndKVLocked(out, noTablesRegistered)
 	}
 
 	// 4. Standalone numeric literals:
 	//    - When no database tables/schemas are registered (platform_help), preserve public platform caps, error codes, and <=6-digit numbers.
 	//    - When database objects are registered (sql_generate / sql_optimize), parameterize business numbers (including public platform caps/codes such as 100/200/500/1000 and single-digit decimals or 2..9 integers in user prompts) so generated SQL uses :val_int_n / :val_num_n without hitting 6004.
+	out = s.replaceNumbersLocked(out, noTablesRegistered, includeQuotesAndKV)
+
+	// 5. Replace registered Schema / Table / Column / Index names and bound literals appearing in natural language.
+	return s.scrubRegisteredLocked(out)
+}
+
+func (s *TurnPrivacySession) replaceQuotedAndKVLocked(out string, noTablesRegistered bool) string {
+	// 2. Single-quoted and double-quoted business values (mapped to object tokens if matching a registered object name, otherwise :val_str_n)
+	replaceQuoted := func(inner string) string {
+		return s.replaceQuotedInnerLocked(inner, noTablesRegistered)
+	}
+	out = quotedSingleRe.ReplaceAllStringFunc(out, func(m string) string {
+		sub := quotedSingleRe.FindStringSubmatch(m)
+		if len(sub) < 2 {
+			return m
+		}
+		return replaceQuoted(sub[1])
+	})
+	out = quotedDoubleRe.ReplaceAllStringFunc(out, func(m string) string {
+		sub := quotedDoubleRe.FindStringSubmatch(m)
+		if len(sub) < 2 {
+			return m
+		}
+		return replaceQuoted(sub[1])
+	})
+	out = quotedChineseRe.ReplaceAllStringFunc(out, func(m string) string {
+		sub := quotedChineseRe.FindStringSubmatch(m)
+		if len(sub) < 2 {
+			return m
+		}
+		if !noTablesRegistered {
+			return replaceQuoted(sub[1])
+		}
+		return s.replaceChineseQuotedWithoutTablesLocked(sub[1], m)
+	})
+
+	// 3. key=value patterns in natural language
+	return kvValueRe.ReplaceAllStringFunc(out, func(m string) string {
+		sub := kvValueRe.FindStringSubmatch(m)
+		if len(sub) < 3 {
+			return m
+		}
+		return s.replaceKVPatternLocked(m, sub[1], sub[2], noTablesRegistered)
+	})
+}
+
+func (s *TurnPrivacySession) replaceQuotedInnerLocked(inner string, noTablesRegistered bool) string {
+	trimmed := strings.TrimSpace(inner)
+	if trimmed == "" {
+		return inner
+	}
+	lowTrimmed := strings.ToLower(trimmed)
+	if isAlreadyAnonTokenOrPlaceholder(lowTrimmed) || strings.Contains(lowTrimmed, ":val_") || (noTablesRegistered && isTrivialBooleanOrKeyword(lowTrimmed)) {
+		return trimmed
+	}
+	if tok := s.lookupRegisteredObjectTokenLocked(trimmed); tok != "" {
+		return tok
+	}
+	ph, err := s.registerValueLocked(ValString, trimmed)
+	if err != nil {
+		return inner
+	}
+	return ph
+}
+
+func (s *TurnPrivacySession) replaceChineseQuotedWithoutTablesLocked(inner, original string) string {
+	trimmed := strings.TrimSpace(inner)
+	if tok := s.lookupRegisteredObjectTokenLocked(trimmed); tok != "" {
+		return tok
+	}
+	if ph, ok := s.valByKey[string(ValString)+"\x00"+trimmed]; ok {
+		return ph
+	}
+	return original
+}
+
+func (s *TurnPrivacySession) replaceKVPatternLocked(m, lhs, rhs string, noTablesRegistered bool) string {
+	lowLhs := strings.ToLower(lhs)
+	lowRhs := strings.ToLower(rhs)
+	if isAlreadyAnonTokenOrPlaceholder(lowLhs) || strings.HasPrefix(lowLhs, "val_") {
+		return m
+	}
+	if isAlreadyAnonTokenOrPlaceholder(lowRhs) || strings.HasPrefix(lowRhs, "val_") || (noTablesRegistered && isTrivialBooleanOrKeyword(lowRhs)) || lowRhs == "true" || lowRhs == "false" || lowRhs == "null" || isSQLKeywordOrGeneric(lowRhs) {
+		return m
+	}
+	if tok := s.lookupRegisteredObjectTokenLocked(rhs); tok != "" {
+		return strings.Replace(m, rhs, tok, 1)
+	}
+	vk := ValString
+	if isDigitsOnly(rhs) {
+		vk = ValInt
+	} else if isDecimalNumber(rhs) {
+		vk = ValNum
+	}
+	ph, err := s.registerValueLocked(vk, rhs)
+	if err != nil {
+		return m
+	}
+	lhsAnon := lhs
+	if tok := s.lookupRegisteredObjectTokenLocked(lhs); tok != "" {
+		lhsAnon = tok
+	}
+	return lhsAnon + " = " + ph
+}
+
+func (s *TurnPrivacySession) replaceNumbersLocked(out string, noTablesRegistered, includeQuotesAndKV bool) string {
 	if noTablesRegistered {
-		out = standaloneNumRe.ReplaceAllStringFunc(out, func(m string) string {
+		return standaloneNumRe.ReplaceAllStringFunc(out, func(m string) string {
 			if isPublicPlatformCapOrCode(m) || len(m) <= 6 {
 				return m
 			}
@@ -330,32 +350,22 @@ func (s *TurnPrivacySession) anonymizeText(text, credReason string, includeQuote
 			}
 			return ph
 		})
-	} else {
-		numRe := standaloneNumRe
-		if includeQuotesAndKV {
-			numRe = boundNumRe
+	}
+	numRe := standaloneNumRe
+	if includeQuotesAndKV {
+		numRe = boundNumRe
+	}
+	return replaceNumbersWithPlaceholders(out, numRe, func(m string, start, end int) (string, bool) {
+		if isVersionOrListMarkerNumber(out, start, end) {
+			return m, false
 		}
-		out = replaceNumbersWithPlaceholders(out, numRe, func(m string, start, end int) (string, bool) {
-			if isVersionOrListMarkerNumber(out, start, end) {
-				return m, false
-			}
-			vk := classifyNumberValueKind(m)
-			ph, err := s.registerValueLocked(vk, m)
-			if err != nil {
-				return m, false
-			}
-			return ph, true
-		})
-	}
-
-	// 5. Replace registered Schema / Table / Column / Index names and bound literals appearing in natural language.
-	out = s.scrubRegisteredLocked(out)
-	s.mu.Unlock()
-
-	if err := s.AssertZeroLeak(out); err != nil {
-		return "", err
-	}
-	return out, nil
+		vk := classifyNumberValueKind(m)
+		ph, err := s.registerValueLocked(vk, m)
+		if err != nil {
+			return m, false
+		}
+		return ph, true
+	})
 }
 
 var singleAsciiCompTokenRe = regexp.MustCompile(`^(?:[A-Za-z_][A-Za-z0-9_]*|[0-9]+(?:\.[0-9]+)?)$`)

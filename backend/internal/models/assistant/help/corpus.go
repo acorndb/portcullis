@@ -79,19 +79,33 @@ func init() {
 }
 
 func parseEmbeddedArticle(filename string, raw string) (Article, error) {
+	frontmatter, body, err := splitEmbeddedFrontmatter(filename, raw)
+	if err != nil {
+		return Article{}, err
+	}
+	var art Article
+	parseFrontmatterBlock(&art, frontmatter)
+	parseArticleBody(&art, body)
+	if err := validateEmbeddedArticle(filename, art); err != nil {
+		return Article{}, err
+	}
+	return art, nil
+}
+
+func splitEmbeddedFrontmatter(filename, raw string) (frontmatter, body string, err error) {
 	trimmed := strings.TrimSpace(strings.ReplaceAll(raw, "\r\n", "\n"))
 	if !strings.HasPrefix(trimmed, "---\n") {
-		return Article{}, fmt.Errorf("%s: missing YAML frontmatter header", filename)
+		return "", "", fmt.Errorf("%s: missing YAML frontmatter header", filename)
 	}
 	rest := trimmed[len("---\n"):]
 	endIdx := strings.Index(rest, "\n---\n")
 	if endIdx < 0 {
-		return Article{}, fmt.Errorf("%s: unclosed YAML frontmatter header", filename)
+		return "", "", fmt.Errorf("%s: unclosed YAML frontmatter header", filename)
 	}
-	frontmatter := rest[:endIdx]
-	body := strings.TrimSpace(rest[endIdx+len("\n---\n"):])
+	return rest[:endIdx], strings.TrimSpace(rest[endIdx+len("\n---\n"):]), nil
+}
 
-	var art Article
+func parseFrontmatterBlock(art *Article, frontmatter string) {
 	for _, line := range strings.Split(frontmatter, "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" || strings.HasPrefix(line, "#") {
@@ -101,77 +115,89 @@ func parseEmbeddedArticle(filename string, raw string) (Article, error) {
 		if colon <= 0 {
 			continue
 		}
-		key := strings.TrimSpace(line[:colon])
-		val := strings.TrimSpace(line[colon+1:])
-		switch key {
-		case "id":
-			art.ID = val
-		case "title":
-			art.Title = val
-			if art.TitleEN == "" {
-				art.TitleEN = val
-			}
-		case "title_en":
+		applyFrontmatterField(art, strings.TrimSpace(line[:colon]), strings.TrimSpace(line[colon+1:]))
+	}
+}
+
+func applyFrontmatterField(art *Article, key, val string) {
+	switch key {
+	case "id":
+		art.ID = val
+	case "title":
+		art.Title = val
+		if art.TitleEN == "" {
 			art.TitleEN = val
-			if art.Title == "" {
-				art.Title = val
-			}
-		case "source_ref":
-			art.SourceRef = val
-		case "route_path":
-			art.RoutePath = val
-		case "admin_only":
-			art.AdminOnly = strings.EqualFold(val, "true")
-		case "keywords":
-			for _, kw := range strings.Split(val, ",") {
-				kw = strings.TrimSpace(kw)
-				if kw != "" {
-					art.Keywords = append(art.Keywords, kw)
-				}
-			}
-		case "summary", "summary_en":
-			art.SummaryEN = val
-			if art.SummaryZH == "" {
-				art.SummaryZH = val
-			}
-		case "summary_zh":
-			art.SummaryZH = val
-			if art.SummaryEN == "" {
-				art.SummaryEN = val
+		}
+	case "title_en":
+		art.TitleEN = val
+		if art.Title == "" {
+			art.Title = val
+		}
+	case "source_ref":
+		art.SourceRef = val
+	case "route_path":
+		art.RoutePath = val
+	case "admin_only":
+		art.AdminOnly = strings.EqualFold(val, "true")
+	case "keywords":
+		for _, kw := range strings.Split(val, ",") {
+			kw = strings.TrimSpace(kw)
+			if kw != "" {
+				art.Keywords = append(art.Keywords, kw)
 			}
 		}
+	case "summary", "summary_en":
+		art.SummaryEN = val
+		if art.SummaryZH == "" {
+			art.SummaryZH = val
+		}
+	case "summary_zh":
+		art.SummaryZH = val
+		if art.SummaryEN == "" {
+			art.SummaryEN = val
+		}
 	}
+}
 
+func classifyBodySection(trimmedLine string) string {
+	header := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(trimmedLine, "## ")))
+	switch {
+	case strings.Contains(header, "steps (zh)"):
+		return "steps_zh"
+	case strings.Contains(header, "steps (en)"), header == "steps":
+		return "steps_en"
+	case strings.Contains(header, "detailed guide"):
+		return "detail_en"
+	default:
+		return ""
+	}
+}
+
+func appendBodySectionLine(art *Article, detailLines *[]string, section, line, trimmedLine string) {
+	switch section {
+	case "steps_zh":
+		if strings.HasPrefix(trimmedLine, "- ") {
+			art.StepsZH = append(art.StepsZH, strings.TrimSpace(strings.TrimPrefix(trimmedLine, "- ")))
+		}
+	case "steps_en":
+		if strings.HasPrefix(trimmedLine, "- ") {
+			art.StepsEN = append(art.StepsEN, strings.TrimSpace(strings.TrimPrefix(trimmedLine, "- ")))
+		}
+	case "detail_en":
+		*detailLines = append(*detailLines, line)
+	}
+}
+
+func parseArticleBody(art *Article, body string) {
 	var currentSection string
 	var detailLines []string
 	for _, line := range strings.Split(body, "\n") {
 		trimmedLine := strings.TrimSpace(line)
 		if strings.HasPrefix(trimmedLine, "## ") {
-			header := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(trimmedLine, "## ")))
-			switch {
-			case strings.Contains(header, "steps (zh)"):
-				currentSection = "steps_zh"
-			case strings.Contains(header, "steps (en)"), header == "steps":
-				currentSection = "steps_en"
-			case strings.Contains(header, "detailed guide"):
-				currentSection = "detail_en"
-			default:
-				currentSection = ""
-			}
+			currentSection = classifyBodySection(trimmedLine)
 			continue
 		}
-		switch currentSection {
-		case "steps_zh":
-			if strings.HasPrefix(trimmedLine, "- ") {
-				art.StepsZH = append(art.StepsZH, strings.TrimSpace(strings.TrimPrefix(trimmedLine, "- ")))
-			}
-		case "steps_en":
-			if strings.HasPrefix(trimmedLine, "- ") {
-				art.StepsEN = append(art.StepsEN, strings.TrimSpace(strings.TrimPrefix(trimmedLine, "- ")))
-			}
-		case "detail_en":
-			detailLines = append(detailLines, line)
-		}
+		appendBodySectionLine(art, &detailLines, currentSection, line, trimmedLine)
 	}
 	if len(art.StepsZH) == 0 && len(art.StepsEN) > 0 {
 		art.StepsZH = append([]string(nil), art.StepsEN...)
@@ -180,16 +206,18 @@ func parseEmbeddedArticle(filename string, raw string) (Article, error) {
 		art.StepsEN = append([]string(nil), art.StepsZH...)
 	}
 	art.DetailedGuideEN = strings.TrimSpace(strings.Join(detailLines, "\n"))
+}
 
+func validateEmbeddedArticle(filename string, art Article) error {
 	if art.ID == "" || art.Title == "" || art.SourceRef == "" || art.RoutePath == "" {
-		return Article{}, fmt.Errorf("%s: required frontmatter fields (id, title, source_ref, route_path) missing", filename)
+		return fmt.Errorf("%s: required frontmatter fields (id, title, source_ref, route_path) missing", filename)
 	}
 	if strings.Contains(art.SourceRef, "AGENTS.md") ||
 		strings.Contains(art.SourceRef, "security-review") ||
 		strings.Contains(art.SourceRef, "docs/development") {
-		return Article{}, fmt.Errorf("%s: forbidden internal source_ref %q", filename, art.SourceRef)
+		return fmt.Errorf("%s: forbidden internal source_ref %q", filename, art.SourceRef)
 	}
-	return art, nil
+	return nil
 }
 
 // VisibleArticles returns the curated v4.0.0 help articles visible to the current actor role
@@ -376,67 +404,16 @@ func BuildScopeGateSystemPrompt(capability domain.Capability, articles []Article
 // BuildScopeGateSystemPromptWithLocale constructs the English system prompt for the Database AI Assistant
 // and enforces output generation in the user's selected platform language (outputLocale).
 func BuildScopeGateSystemPromptWithLocale(capability domain.Capability, articles []Article, hasMetadata bool, outputLocale string) string {
-	hasAnyPrimaryFlag := false
-	hasAdminArticles := false
-	for _, art := range articles {
-		if art.PrimaryMatch {
-			hasAnyPrimaryFlag = true
-		}
-		if art.AdminOnly {
-			hasAdminArticles = true
-		}
-	}
+	hasAnyPrimaryFlag, hasAdminArticles := scanArticleFlags(articles)
 
 	var catalogIndex strings.Builder
 	var detailedSection strings.Builder
 	for idx, art := range articles {
-		title := art.TitleEN
-		if title == "" {
-			title = art.Title
-		}
-		summary := art.SummaryEN
-		if summary == "" {
-			summary = art.SummaryZH
-		}
-		steps := art.StepsEN
-		if len(steps) == 0 {
-			steps = art.StepsZH
-		}
-		fmt.Fprintf(&catalogIndex, "- [%s] %s (route: %s): %s\n",
-			art.ID, title, art.RoutePath, summary)
-
-		isPrimary := capability == domain.CapabilityPlatformHelp || art.PrimaryMatch || (!hasAnyPrimaryFlag && idx < 4)
-		if isPrimary {
-			matchTag := ""
-			if art.PrimaryMatch {
-				matchTag = " [PRIMARY MATCH]"
-			}
-			fmt.Fprintf(&detailedSection, "#### [%s]%s %s (route: `%s`)\n", art.ID, matchTag, title, art.RoutePath)
-			fmt.Fprintf(&detailedSection, "Summary: %s\n", summary)
-			if len(steps) > 0 {
-				detailedSection.WriteString("Steps:\n")
-				for stepIdx, step := range steps {
-					fmt.Fprintf(&detailedSection, "%d. %s\n", stepIdx+1, step)
-				}
-			}
-			if art.DetailedGuideEN != "" {
-				detailedSection.WriteString("Details & FAQ:\n")
-				detailedSection.WriteString(art.DetailedGuideEN)
-				detailedSection.WriteString("\n")
-			}
-			detailedSection.WriteString("\n")
-		}
+		writeScopeGateArticle(&catalogIndex, &detailedSection, capability, art, idx, hasAnyPrimaryFlag)
 	}
 
-	actorRoleContext := "authenticated_user (standard non-admin user; /admin/* routes are restricted to builtin_admin)"
-	if hasAdminArticles {
-		actorRoleContext = "builtin_admin (platform administrator with direct access to /admin/* and all datasources)"
-	}
-
-	outputLanguageInstruction := `Mandatory Output Language Rule: The user's currently selected platform interface language is **Simplified Chinese (zh-CN)**. The embedded platform knowledge base is written in English as the canonical single source of truth; you MUST express all platform concepts naturally in idiomatic Simplified Chinese and write "assistant_reply", "session_title", "assumptions", "next_steps", and "semantic_warnings" in **Simplified Chinese (zh-CN)**.`
-	if strings.EqualFold(strings.TrimSpace(outputLocale), "en-US") || strings.HasPrefix(strings.ToLower(strings.TrimSpace(outputLocale)), "en") {
-		outputLanguageInstruction = `Mandatory Output Language Rule: The user's currently selected platform interface language is **English (en-US)**. You MUST write "assistant_reply", "session_title", "assumptions", "next_steps", and "semantic_warnings" in **English**, even if earlier conversation turns or user input contain other languages.`
-	}
+	actorRoleContext := scopeGateActorRoleContext(hasAdminArticles)
+	outputLanguageInstruction := scopeGateLanguageInstruction(outputLocale)
 
 	return fmt.Sprintf(`You are the PortcullisX v4.0.0 Database AI Assistant.
 You must strictly enforce the Prompt-Based Scope Gate defined in this system prompt and write clear, natural, human-friendly responses in **GitHub Flavored Markdown**.
@@ -496,6 +473,77 @@ Return ONLY a valid JSON object (do not wrap in Markdown code fences and do not 
   "needs_clarify": false,
   "cited_article_ids": ["help-query-access"]
 }`, outputLanguageInstruction, actorRoleContext, hasMetadata, catalogIndex.String(), detailedSection.String(), string(capability))
+}
+
+func scanArticleFlags(articles []Article) (hasAnyPrimaryFlag, hasAdminArticles bool) {
+	for _, art := range articles {
+		if art.PrimaryMatch {
+			hasAnyPrimaryFlag = true
+		}
+		if art.AdminOnly {
+			hasAdminArticles = true
+		}
+	}
+	return hasAnyPrimaryFlag, hasAdminArticles
+}
+
+func writeScopeGateArticle(
+	catalogIndex *strings.Builder,
+	detailedSection *strings.Builder,
+	capability domain.Capability,
+	art Article,
+	idx int,
+	hasAnyPrimaryFlag bool,
+) {
+	title := art.TitleEN
+	if title == "" {
+		title = art.Title
+	}
+	summary := art.SummaryEN
+	if summary == "" {
+		summary = art.SummaryZH
+	}
+	steps := art.StepsEN
+	if len(steps) == 0 {
+		steps = art.StepsZH
+	}
+	fmt.Fprintf(catalogIndex, "- [%s] %s (route: %s): %s\n", art.ID, title, art.RoutePath, summary)
+	if !(capability == domain.CapabilityPlatformHelp || art.PrimaryMatch || (!hasAnyPrimaryFlag && idx < 4)) {
+		return
+	}
+	matchTag := ""
+	if art.PrimaryMatch {
+		matchTag = " [PRIMARY MATCH]"
+	}
+	fmt.Fprintf(detailedSection, "#### [%s]%s %s (route: `%s`)\n", art.ID, matchTag, title, art.RoutePath)
+	fmt.Fprintf(detailedSection, "Summary: %s\n", summary)
+	if len(steps) > 0 {
+		detailedSection.WriteString("Steps:\n")
+		for stepIdx, step := range steps {
+			fmt.Fprintf(detailedSection, "%d. %s\n", stepIdx+1, step)
+		}
+	}
+	if art.DetailedGuideEN != "" {
+		detailedSection.WriteString("Details & FAQ:\n")
+		detailedSection.WriteString(art.DetailedGuideEN)
+		detailedSection.WriteString("\n")
+	}
+	detailedSection.WriteString("\n")
+}
+
+func scopeGateActorRoleContext(hasAdminArticles bool) string {
+	if hasAdminArticles {
+		return "builtin_admin (platform administrator with direct access to /admin/* and all datasources)"
+	}
+	return "authenticated_user (standard non-admin user; /admin/* routes are restricted to builtin_admin)"
+}
+
+func scopeGateLanguageInstruction(outputLocale string) string {
+	trimmed := strings.TrimSpace(outputLocale)
+	if strings.EqualFold(trimmed, "en-US") || strings.HasPrefix(strings.ToLower(trimmed), "en") {
+		return `Mandatory Output Language Rule: The user's currently selected platform interface language is **English (en-US)**. You MUST write "assistant_reply", "session_title", "assumptions", "next_steps", and "semantic_warnings" in **English**, even if earlier conversation turns or user input contain other languages.`
+	}
+	return `Mandatory Output Language Rule: The user's currently selected platform interface language is **Simplified Chinese (zh-CN)**. The embedded platform knowledge base is written in English as the canonical single source of truth; you MUST express all platform concepts naturally in idiomatic Simplified Chinese and write "assistant_reply", "session_title", "assumptions", "next_steps", and "semantic_warnings" in **Simplified Chinese (zh-CN)**.`
 }
 
 // nonDatabaseOutOfScopeSignals simulates the system prompt scope gate in offline unit tests where no external LLM provider is configured.

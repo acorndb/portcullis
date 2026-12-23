@@ -163,96 +163,125 @@ func parseMySQLExplain(columns []string, rows [][]string) (*ExplainFact, error) 
 	if len(rows) == 0 {
 		return nil, errors.New("database: explain output empty")
 	}
+	raw := []byte(canonicalExplainRows(rows))
+	fact := &ExplainFact{
+		RawEvidenceReference: fmt.Sprintf("sha256:%s:%d", hexSHA256(raw), len(raw)),
+	}
+	b := &explainBuilder{fact: fact, columns: columns, seenIndex: map[string]struct{}{}}
+	if parseNativeMySQLExplain(b, rows) {
+		return fact, nil
+	}
+	if parseTiDBExplain(b, rows) {
+		return fact, nil
+	}
+	// 3. OceanBase MySQL mode EXPLAIN (single "Query Plan" column or multi-line ASCII operator table).
+	parseOceanBaseExplain(rows, fact, b.appendIndex)
+	return fact, nil
+}
+
+func canonicalExplainRows(rows [][]string) string {
 	var canonical strings.Builder
 	for _, row := range rows {
 		canonical.WriteString(strings.Join(row, "\x1f"))
 		canonical.WriteByte('\n')
 	}
-	raw := []byte(canonical.String())
-	fact := &ExplainFact{
-		RawEvidenceReference: fmt.Sprintf("sha256:%s:%d", hexSHA256(raw), len(raw)),
-	}
-	idxOf := func(name string) int {
-		for i, c := range columns {
-			if strings.EqualFold(strings.TrimSpace(c), name) {
-				return i
-			}
-		}
-		return -1
-	}
-	cellAt := func(row []string, idx int) string {
-		if idx >= 0 && idx < len(row) {
-			return strings.TrimSpace(row[idx])
-		}
-		return ""
-	}
-	seenIndex := map[string]struct{}{}
-	appendIndex := func(name string) {
-		name = strings.TrimSpace(name)
-		if name == "" || strings.EqualFold(name, "NULL") {
-			return
-		}
-		if _, exists := seenIndex[name]; exists {
-			return
-		}
-		seenIndex[name] = struct{}{}
-		fact.IndexNames = append(fact.IndexNames, name)
-	}
+	return canonical.String()
+}
 
-	// 1. Native MySQL / PolarDB MySQL tabular EXPLAIN (type / key / rows).
-	typeIdx := idxOf("type")
-	keyIdx := idxOf("key")
-	rowsIdx := idxOf("rows")
-	if rowsIdx >= 0 || typeIdx >= 0 {
-		for _, row := range rows {
-			if t := cellAt(row, typeIdx); t != "" && !strings.EqualFold(t, "NULL") && fact.AccessMethod == "" {
-				fact.AccessMethod = t
-			}
-			if k := cellAt(row, keyIdx); k != "" && !strings.EqualFold(k, "NULL") {
-				for _, part := range strings.Split(k, ",") {
-					appendIndex(part)
-				}
-			}
-			if n, ok := parseEstimatedRowCount(cellAt(row, rowsIdx)); ok && n > fact.EstimatedRows {
-				fact.EstimatedRows = n
-			}
-		}
-		return fact, nil
-	}
+// explainBuilder shares column lookup and index accumulation across EXPLAIN dialects.
+type explainBuilder struct {
+	fact      *ExplainFact
+	columns   []string
+	seenIndex map[string]struct{}
+}
 
-	// 2. TiDB MySQL mode tabular EXPLAIN (id / estRows / task / access object / operator info).
-	if estRowsIdx := idxOf("estRows"); estRowsIdx >= 0 {
-		idIdx := idxOf("id")
-		accessObjIdx := idxOf("access object")
-		var firstOp, scanOp string
-		for _, row := range rows {
-			if n, ok := parseEstimatedRowCount(cellAt(row, estRowsIdx)); ok && n > fact.EstimatedRows {
-				fact.EstimatedRows = n
-			}
-			if op := normalizeTiDBOperatorName(cellAt(row, idIdx)); op != "" {
-				if firstOp == "" {
-					firstOp = op
-				}
-				upperOp := strings.ToUpper(op)
-				if scanOp == "" && (strings.Contains(upperOp, "SCAN") || strings.Contains(upperOp, "GET") || strings.Contains(upperOp, "LOOKUP")) {
-					scanOp = op
-				}
-			}
-			for _, idxName := range extractTiDBAccessObjectIndexes(cellAt(row, accessObjIdx)) {
-				appendIndex(idxName)
-			}
+func (b *explainBuilder) indexOf(name string) int {
+	for i, c := range b.columns {
+		if strings.EqualFold(strings.TrimSpace(c), name) {
+			return i
 		}
-		if scanOp != "" {
-			fact.AccessMethod = scanOp
-		} else {
-			fact.AccessMethod = firstOp
-		}
-		return fact, nil
 	}
+	return -1
+}
 
-	// 3. OceanBase MySQL mode EXPLAIN (single "Query Plan" column or multi-line ASCII operator table).
-	parseOceanBaseExplain(rows, fact, appendIndex)
-	return fact, nil
+func (b *explainBuilder) cellAt(row []string, idx int) string {
+	if idx >= 0 && idx < len(row) {
+		return strings.TrimSpace(row[idx])
+	}
+	return ""
+}
+
+func (b *explainBuilder) appendIndex(name string) {
+	name = strings.TrimSpace(name)
+	if name == "" || strings.EqualFold(name, "NULL") {
+		return
+	}
+	if _, exists := b.seenIndex[name]; exists {
+		return
+	}
+	b.seenIndex[name] = struct{}{}
+	b.fact.IndexNames = append(b.fact.IndexNames, name)
+}
+
+// parseNativeMySQLExplain handles the traditional native MySQL / PolarDB tabular EXPLAIN layout.
+func parseNativeMySQLExplain(b *explainBuilder, rows [][]string) bool {
+	typeIdx := b.indexOf("type")
+	keyIdx := b.indexOf("key")
+	rowsIdx := b.indexOf("rows")
+	if rowsIdx < 0 && typeIdx < 0 {
+		return false
+	}
+	for _, row := range rows {
+		if t := b.cellAt(row, typeIdx); t != "" && !strings.EqualFold(t, "NULL") && b.fact.AccessMethod == "" {
+			b.fact.AccessMethod = t
+		}
+		if k := b.cellAt(row, keyIdx); k != "" && !strings.EqualFold(k, "NULL") {
+			for _, part := range strings.Split(k, ",") {
+				b.appendIndex(part)
+			}
+		}
+		if n, ok := parseEstimatedRowCount(b.cellAt(row, rowsIdx)); ok && n > b.fact.EstimatedRows {
+			b.fact.EstimatedRows = n
+		}
+	}
+	return true
+}
+
+// parseTiDBExplain handles TiDB MySQL mode tabular EXPLAIN (id / estRows / access object).
+func parseTiDBExplain(b *explainBuilder, rows [][]string) bool {
+	estRowsIdx := b.indexOf("estRows")
+	if estRowsIdx < 0 {
+		return false
+	}
+	idIdx := b.indexOf("id")
+	accessObjIdx := b.indexOf("access object")
+	var firstOp, scanOp string
+	for _, row := range rows {
+		if n, ok := parseEstimatedRowCount(b.cellAt(row, estRowsIdx)); ok && n > b.fact.EstimatedRows {
+			b.fact.EstimatedRows = n
+		}
+		if op := normalizeTiDBOperatorName(b.cellAt(row, idIdx)); op != "" {
+			if firstOp == "" {
+				firstOp = op
+			}
+			if scanOp == "" && isScanLikeOperator(strings.ToUpper(op)) {
+				scanOp = op
+			}
+		}
+		for _, idxName := range extractTiDBAccessObjectIndexes(b.cellAt(row, accessObjIdx)) {
+			b.appendIndex(idxName)
+		}
+	}
+	if scanOp != "" {
+		b.fact.AccessMethod = scanOp
+	} else {
+		b.fact.AccessMethod = firstOp
+	}
+	return true
+}
+
+func isScanLikeOperator(upperOp string) bool {
+	return strings.Contains(upperOp, "SCAN") || strings.Contains(upperOp, "GET") || strings.Contains(upperOp, "LOOKUP")
 }
 
 func parseEstimatedRowCount(s string) (int64, bool) {
@@ -336,46 +365,25 @@ func extractTiDBAccessObjectIndexes(accessObj string) []string {
 	return out
 }
 
+type oceanBaseColumns struct {
+	op   int
+	name int
+	rows int
+	cost int
+}
+
+type oceanBasePlanState struct {
+	firstOp string
+	scanOp  string
+}
+
 func parseOceanBaseExplain(rows [][]string, fact *ExplainFact, appendIndex func(string)) {
-	var lines []string
-	for _, row := range rows {
-		for _, cell := range row {
-			for _, line := range strings.Split(cell, "\n") {
-				lines = append(lines, strings.TrimSpace(line))
-			}
-		}
-	}
-	headerIdx := -1
-	opCol, nameCol, rowsCol, costCol := -1, -1, -1, -1
-	for i, line := range lines {
-		if !strings.HasPrefix(line, "|") {
-			continue
-		}
-		parts := splitPipeTableLine(line)
-		foundOp := false
-		for cIdx, p := range parts {
-			upper := strings.ToUpper(strings.TrimSpace(p))
-			switch upper {
-			case "OPERATOR":
-				opCol = cIdx
-				foundOp = true
-			case "NAME":
-				nameCol = cIdx
-			case "EST.ROWS", "EST. ROWS", "ROWS":
-				rowsCol = cIdx
-			case "COST", "EST. COST":
-				costCol = cIdx
-			}
-		}
-		if foundOp {
-			headerIdx = i
-			break
-		}
-	}
+	lines := flattenExplainLines(rows)
+	headerIdx, cols := findOceanBaseHeader(lines)
 	if headerIdx < 0 {
 		return
 	}
-	var firstOp, scanOp string
+	var state oceanBasePlanState
 	seenDataRow := false
 	for _, line := range lines[headerIdx+1:] {
 		if line == "" {
@@ -390,40 +398,82 @@ func parseOceanBaseExplain(rows [][]string, fact *ExplainFact, appendIndex func(
 		if !strings.HasPrefix(line, "|") {
 			break
 		}
-		parts := splitPipeTableLine(line)
 		seenDataRow = true
-		if opCol >= 0 && opCol < len(parts) {
-			op := stripPlanTreePrefix(parts[opCol])
-			if op != "" {
-				if firstOp == "" {
-					firstOp = op
-				}
-				upperOp := strings.ToUpper(op)
-				if scanOp == "" && (strings.Contains(upperOp, "SCAN") || strings.Contains(upperOp, "GET") || strings.Contains(upperOp, "LOOKUP")) {
-					scanOp = op
-				}
-			}
-		}
-		if rowsCol >= 0 && rowsCol < len(parts) {
-			if n, ok := parseEstimatedRowCount(parts[rowsCol]); ok && n > fact.EstimatedRows {
-				fact.EstimatedRows = n
-			}
-		}
-		if costCol >= 0 && costCol < len(parts) && fact.EstimatedCost == 0 {
-			if c, err := strconv.ParseFloat(strings.TrimSpace(parts[costCol]), 64); err == nil && c > 0 {
-				fact.EstimatedCost = c
-			}
-		}
-		if nameCol >= 0 && nameCol < len(parts) {
-			if idxName := extractOceanBaseIndexName(parts[nameCol]); idxName != "" {
-				appendIndex(idxName)
+		applyOceanBaseRow(splitPipeTableLine(line), cols, fact, &state, appendIndex)
+	}
+	if state.scanOp != "" {
+		fact.AccessMethod = state.scanOp
+	} else {
+		fact.AccessMethod = state.firstOp
+	}
+}
+
+func flattenExplainLines(rows [][]string) []string {
+	var lines []string
+	for _, row := range rows {
+		for _, cell := range row {
+			for _, line := range strings.Split(cell, "\n") {
+				lines = append(lines, strings.TrimSpace(line))
 			}
 		}
 	}
-	if scanOp != "" {
-		fact.AccessMethod = scanOp
-	} else {
-		fact.AccessMethod = firstOp
+	return lines
+}
+
+func findOceanBaseHeader(lines []string) (int, oceanBaseColumns) {
+	cols := oceanBaseColumns{op: -1, name: -1, rows: -1, cost: -1}
+	for i, line := range lines {
+		if !strings.HasPrefix(line, "|") {
+			continue
+		}
+		parts := splitPipeTableLine(line)
+		foundOp := false
+		for cIdx, p := range parts {
+			switch strings.ToUpper(strings.TrimSpace(p)) {
+			case "OPERATOR":
+				cols.op = cIdx
+				foundOp = true
+			case "NAME":
+				cols.name = cIdx
+			case "EST.ROWS", "EST. ROWS", "ROWS":
+				cols.rows = cIdx
+			case "COST", "EST. COST":
+				cols.cost = cIdx
+			}
+		}
+		if foundOp {
+			return i, cols
+		}
+	}
+	return -1, cols
+}
+
+func applyOceanBaseRow(parts []string, cols oceanBaseColumns, fact *ExplainFact, state *oceanBasePlanState, appendIndex func(string)) {
+	if cols.op >= 0 && cols.op < len(parts) {
+		op := stripPlanTreePrefix(parts[cols.op])
+		if op != "" {
+			if state.firstOp == "" {
+				state.firstOp = op
+			}
+			if state.scanOp == "" && isScanLikeOperator(strings.ToUpper(op)) {
+				state.scanOp = op
+			}
+		}
+	}
+	if cols.rows >= 0 && cols.rows < len(parts) {
+		if n, ok := parseEstimatedRowCount(parts[cols.rows]); ok && n > fact.EstimatedRows {
+			fact.EstimatedRows = n
+		}
+	}
+	if cols.cost >= 0 && cols.cost < len(parts) && fact.EstimatedCost == 0 {
+		if c, err := strconv.ParseFloat(strings.TrimSpace(parts[cols.cost]), 64); err == nil && c > 0 {
+			fact.EstimatedCost = c
+		}
+	}
+	if cols.name >= 0 && cols.name < len(parts) {
+		if idxName := extractOceanBaseIndexName(parts[cols.name]); idxName != "" {
+			appendIndex(idxName)
+		}
 	}
 }
 

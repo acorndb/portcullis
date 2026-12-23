@@ -137,140 +137,190 @@ var ErrValidation = bizerr.New(bizerr.CodeValidationFailed)
 func validateValue(key string, spec fieldSpec, v any) (any, error) {
 	switch spec.kind {
 	case "bool":
-		b, ok := v.(bool)
-		if !ok {
-			return nil, fmt.Errorf("%w: %s bool", ErrValidation, key)
-		}
-		return b, nil
+		return validateBool(key, v)
 	case "int":
-		f, ok := v.(float64)
-		if !ok || f != float64(int64(f)) {
-			return nil, fmt.Errorf("%w: %s int", ErrValidation, key)
-		}
-		n := int64(f)
-		if n < spec.min || n > spec.max {
-			return nil, fmt.Errorf("%w: %s range", ErrValidation, key)
-		}
-		return n, nil
+		return validateInt(key, spec, v)
 	case "string", "plain_text":
-		s, ok := v.(string)
-		if !ok {
-			return nil, fmt.Errorf("%w: %s string", ErrValidation, key)
-		}
-		if len(s) < spec.minLen || len(s) > spec.maxLen {
-			return nil, fmt.Errorf("%w: %s length", ErrValidation, key)
-		}
-		return s, nil
+		return validateString(key, spec, v)
 	case "enum":
-		s, ok := v.(string)
-		if !ok {
-			return nil, fmt.Errorf("%w: %s enum", ErrValidation, key)
-		}
-		for _, a := range spec.values {
-			if s == a {
-				return s, nil
-			}
-		}
-		return nil, fmt.Errorf("%w: %s enum value", ErrValidation, key)
+		return validateEnum(key, spec, v)
 	case "iana_timezone":
-		s, ok := v.(string)
-		if !ok || !tzPattern(s) {
-			return nil, fmt.Errorf("%w: %s timezone", ErrValidation, key)
-		}
-		return s, nil
+		return validateTimezone(key, v)
 	case "iso_4217_currency":
-		s, ok := v.(string)
-		if !ok || len(s) != 3 || !alphaUpper(s) {
-			return nil, fmt.Errorf("%w: %s currency", ErrValidation, key)
-		}
-		return s, nil
+		return validateCurrency(key, v)
 	case "nullable_uuid":
-		if v == nil {
-			return nil, nil
-		}
-		s, ok := v.(string)
-		if !ok || !uuidShape(s) {
-			return nil, fmt.Errorf("%w: %s uuid", ErrValidation, key)
-		}
-		return s, nil
+		return validateNullableUUID(key, v)
 	case "enum_array":
-		arr, ok := v.([]any)
-		if !ok {
-			return nil, fmt.Errorf("%w: %s array", ErrValidation, key)
-		}
-		out := make([]any, 0, len(arr))
-		for _, it := range arr {
-			s, ok := it.(string)
-			if !ok {
-				return nil, fmt.Errorf("%w: %s array item", ErrValidation, key)
-			}
-			found := false
-			for _, a := range spec.values {
-				if s == a {
-					found = true
-				}
-			}
-			if !found && len(spec.values) > 0 {
-				return nil, fmt.Errorf("%w: %s array value", ErrValidation, key)
-			}
-			out = append(out, s)
-		}
-		return out, nil
+		return validateEnumArray(key, spec, v)
 	case "execution_window_array":
-		arr, ok := v.([]any)
-		if !ok || len(arr) > 14 {
-			return nil, fmt.Errorf("%w: %s windows", ErrValidation, key)
-		}
-		for _, it := range arr {
-			m, ok := it.(map[string]any)
-			if !ok {
-				return nil, fmt.Errorf("%w: %s window item", ErrValidation, key)
-			}
-			if _, ok := m["days"]; !ok {
-				return nil, fmt.Errorf("%w: %s window days", ErrValidation, key)
-			}
-			if _, ok := m["start"]; !ok {
-				return nil, fmt.Errorf("%w: %s window start", ErrValidation, key)
-			}
-			if _, ok := m["end"]; !ok {
-				return nil, fmt.Errorf("%w: %s window end", ErrValidation, key)
-			}
-		}
-		return arr, nil
+		return validateExecutionWindows(key, v)
 	case "osc_policy":
-		m, ok := v.(map[string]any)
-		if !ok {
-			return nil, fmt.Errorf("%w: %s policy", ErrValidation, key)
-		}
-		tool, _ := m["tool"].(string)
-		switch tool {
-		case "none", "gh-ost":
-		default:
-			return nil, fmt.Errorf("%w: %s tool", ErrValidation, key)
-		}
-		if d, ok := m["defaults"]; ok {
-			dm, ok := d.(map[string]any)
-			if !ok {
-				return nil, fmt.Errorf("%w: %s defaults", ErrValidation, key)
-			}
-			for dk := range dm {
-				switch dk {
-				case "max_load", "critical_load", "critical_load_interval_millis",
-					"critical_load_hibernate_seconds", "chunk_size", "dml_batch_size",
-					"max_lag", "nice_ratio", "cut_over_lock_timeout_seconds",
-					"retries", "default_retries", "heartbeat_interval_millis",
-					"exponential_backoff_max_interval", "exact_rowcount",
-					"concurrent_rowcount", "ok_to_drop_table",
-					"timestamp_old_table", "cut_over_exponential_backoff",
-					"attempt_instant_ddl":
-				default:
-					return nil, fmt.Errorf("%w: %s default key %s", ErrValidation, key, dk)
-				}
-			}
-		}
-		return m, nil
+		return validateOSCPolicy(key, v)
 	}
 	return nil, fmt.Errorf("%w: %s kind", ErrValidation, key)
+}
+
+func validateBool(key string, v any) (any, error) {
+	b, ok := v.(bool)
+	if !ok {
+		return nil, fmt.Errorf("%w: %s bool", ErrValidation, key)
+	}
+	return b, nil
+}
+
+func validateInt(key string, spec fieldSpec, v any) (any, error) {
+	f, ok := v.(float64)
+	if !ok || f != float64(int64(f)) {
+		return nil, fmt.Errorf("%w: %s int", ErrValidation, key)
+	}
+	n := int64(f)
+	if n < spec.min || n > spec.max {
+		return nil, fmt.Errorf("%w: %s range", ErrValidation, key)
+	}
+	return n, nil
+}
+
+func validateString(key string, spec fieldSpec, v any) (any, error) {
+	s, ok := v.(string)
+	if !ok {
+		return nil, fmt.Errorf("%w: %s string", ErrValidation, key)
+	}
+	if len(s) < spec.minLen || len(s) > spec.maxLen {
+		return nil, fmt.Errorf("%w: %s length", ErrValidation, key)
+	}
+	return s, nil
+}
+
+func validateEnum(key string, spec fieldSpec, v any) (any, error) {
+	s, ok := v.(string)
+	if !ok {
+		return nil, fmt.Errorf("%w: %s enum", ErrValidation, key)
+	}
+	for _, a := range spec.values {
+		if s == a {
+			return s, nil
+		}
+	}
+	return nil, fmt.Errorf("%w: %s enum value", ErrValidation, key)
+}
+
+func validateTimezone(key string, v any) (any, error) {
+	s, ok := v.(string)
+	if !ok || !tzPattern(s) {
+		return nil, fmt.Errorf("%w: %s timezone", ErrValidation, key)
+	}
+	return s, nil
+}
+
+func validateCurrency(key string, v any) (any, error) {
+	s, ok := v.(string)
+	if !ok || len(s) != 3 || !alphaUpper(s) {
+		return nil, fmt.Errorf("%w: %s currency", ErrValidation, key)
+	}
+	return s, nil
+}
+
+func validateNullableUUID(key string, v any) (any, error) {
+	if v == nil {
+		return nil, nil
+	}
+	s, ok := v.(string)
+	if !ok || !uuidShape(s) {
+		return nil, fmt.Errorf("%w: %s uuid", ErrValidation, key)
+	}
+	return s, nil
+}
+
+func validateEnumArray(key string, spec fieldSpec, v any) (any, error) {
+	arr, ok := v.([]any)
+	if !ok {
+		return nil, fmt.Errorf("%w: %s array", ErrValidation, key)
+	}
+	out := make([]any, 0, len(arr))
+	for _, it := range arr {
+		s, ok := it.(string)
+		if !ok {
+			return nil, fmt.Errorf("%w: %s array item", ErrValidation, key)
+		}
+		found := false
+		for _, a := range spec.values {
+			if s == a {
+				found = true
+			}
+		}
+		if !found && len(spec.values) > 0 {
+			return nil, fmt.Errorf("%w: %s array value", ErrValidation, key)
+		}
+		out = append(out, s)
+	}
+	return out, nil
+}
+
+func validateExecutionWindows(key string, v any) (any, error) {
+	arr, ok := v.([]any)
+	if !ok || len(arr) > 14 {
+		return nil, fmt.Errorf("%w: %s windows", ErrValidation, key)
+	}
+	for _, it := range arr {
+		if err := validateExecutionWindow(key, it); err != nil {
+			return nil, err
+		}
+	}
+	return arr, nil
+}
+
+func validateExecutionWindow(key string, it any) error {
+	m, ok := it.(map[string]any)
+	if !ok {
+		return fmt.Errorf("%w: %s window item", ErrValidation, key)
+	}
+	for _, field := range []struct {
+		name  string
+		label string
+	}{
+		{"days", "window days"},
+		{"start", "window start"},
+		{"end", "window end"},
+	} {
+		if _, ok := m[field.name]; !ok {
+			return fmt.Errorf("%w: %s %s", ErrValidation, key, field.label)
+		}
+	}
+	return nil
+}
+
+var oscDefaultKeys = map[string]bool{
+	"max_load": true, "critical_load": true, "critical_load_interval_millis": true,
+	"critical_load_hibernate_seconds": true, "chunk_size": true, "dml_batch_size": true,
+	"max_lag": true, "nice_ratio": true, "cut_over_lock_timeout_seconds": true,
+	"retries": true, "default_retries": true, "heartbeat_interval_millis": true,
+	"exponential_backoff_max_interval": true, "exact_rowcount": true,
+	"concurrent_rowcount": true, "ok_to_drop_table": true,
+	"timestamp_old_table": true, "cut_over_exponential_backoff": true,
+	"attempt_instant_ddl": true,
+}
+
+func validateOSCPolicy(key string, v any) (any, error) {
+	m, ok := v.(map[string]any)
+	if !ok {
+		return nil, fmt.Errorf("%w: %s policy", ErrValidation, key)
+	}
+	tool, _ := m["tool"].(string)
+	if tool != "none" && tool != "gh-ost" {
+		return nil, fmt.Errorf("%w: %s tool", ErrValidation, key)
+	}
+	if d, ok := m["defaults"]; ok {
+		dm, ok := d.(map[string]any)
+		if !ok {
+			return nil, fmt.Errorf("%w: %s defaults", ErrValidation, key)
+		}
+		for dk := range dm {
+			if !oscDefaultKeys[dk] {
+				return nil, fmt.Errorf("%w: %s default key %s", ErrValidation, key, dk)
+			}
+		}
+	}
+	return m, nil
 }
 
 // tzPattern validates IANA time zone names (F-SET-001: legacy validation only checked character sets,

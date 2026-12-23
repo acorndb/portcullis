@@ -322,81 +322,112 @@ func (a *baseAdapter) ReadStatementStatsSnapshot(ctx context.Context, pool *Purp
 
 	var out []NativeStatementStatRow
 	err := pool.withReadQueryer(qctx, true, func(q queryer) error {
+		var rows []NativeStatementStatRow
+		var err error
 		switch a.engine() {
 		case "mysql":
-			rows, err := q.QueryContext(qctx, mysqlSnapshotWithoutTextSQL, limit)
-			if err != nil {
-				return errors.New("database: mysql statement stats query failed")
-			}
-			defer func() { _ = rows.Close() }()
-			for rows.Next() {
-				var row NativeStatementStatRow
-				if err := rows.Scan(
-					&row.EngineFingerprint,
-					&row.DatabaseOrSchema,
-					&row.CallsTotal,
-					&row.TotalExecTimeMS,
-					&row.RowsExaminedOrSharedBlksReadTotal,
-					&row.RowsSentOrRowsReturnedTotal,
-					&row.LockTimeMSOrTempBlksWrittenTotal,
-				); err != nil {
-					return errors.New("database: mysql statement stats scan failed")
-				}
-				out = append(out, row)
-			}
-			return rows.Err()
+			rows, err = collectMySQLSnapshotRows(qctx, q, limit)
 		case "postgresql":
-			rows, err := q.QueryContext(qctx, pgSnapshotWithoutTextSQL, limit)
-			if err != nil {
-				return errors.New("database: postgresql statement stats query failed")
-			}
-			defer func() { _ = rows.Close() }()
-			for rows.Next() {
-				var row NativeStatementStatRow
-				var plans, tempRead, sharedHit sql.NullInt64
-				var planTime sql.NullFloat64
-				if err := rows.Scan(
-					&row.EngineFingerprint,
-					&row.DatabaseOrSchema,
-					&row.CallsTotal,
-					&row.TotalExecTimeMS,
-					&row.RowsExaminedOrSharedBlksReadTotal,
-					&row.RowsSentOrRowsReturnedTotal,
-					&row.LockTimeMSOrTempBlksWrittenTotal,
-					&plans,
-					&planTime,
-					&tempRead,
-					&sharedHit,
-				); err != nil {
-					return errors.New("database: postgresql statement stats scan failed")
-				}
-				if plans.Valid {
-					v := plans.Int64
-					row.PlansTotal = &v
-				}
-				if planTime.Valid {
-					v := planTime.Float64
-					row.TotalPlanTimeMS = &v
-				}
-				if tempRead.Valid {
-					v := tempRead.Int64
-					row.TempBlksReadTotal = &v
-				}
-				if sharedHit.Valid {
-					v := sharedHit.Int64
-					row.SharedBlksHitTotal = &v
-				}
-				out = append(out, row)
-			}
-			return rows.Err()
+			rows, err = collectPostgresSnapshotRows(qctx, q, limit)
 		default:
 			return ErrUnsupportedTarget
 		}
+		if err != nil {
+			return err
+		}
+		out = append(out, rows...)
+		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
 	return out, nil
+}
+
+func collectMySQLSnapshotRows(ctx context.Context, q queryer, limit int) ([]NativeStatementStatRow, error) {
+	rows, err := q.QueryContext(ctx, mysqlSnapshotWithoutTextSQL, limit)
+	if err != nil {
+		return nil, errors.New("database: mysql statement stats query failed")
+	}
+	defer func() { _ = rows.Close() }()
+	var out []NativeStatementStatRow
+	for rows.Next() {
+		var row NativeStatementStatRow
+		if err := rows.Scan(
+			&row.EngineFingerprint,
+			&row.DatabaseOrSchema,
+			&row.CallsTotal,
+			&row.TotalExecTimeMS,
+			&row.RowsExaminedOrSharedBlksReadTotal,
+			&row.RowsSentOrRowsReturnedTotal,
+			&row.LockTimeMSOrTempBlksWrittenTotal,
+		); err != nil {
+			return nil, errors.New("database: mysql statement stats scan failed")
+		}
+		out = append(out, row)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func collectPostgresSnapshotRows(ctx context.Context, q queryer, limit int) ([]NativeStatementStatRow, error) {
+	rows, err := q.QueryContext(ctx, pgSnapshotWithoutTextSQL, limit)
+	if err != nil {
+		return nil, errors.New("database: postgresql statement stats query failed")
+	}
+	defer func() { _ = rows.Close() }()
+	var out []NativeStatementStatRow
+	for rows.Next() {
+		row, err := scanPostgresSnapshotRow(rows)
+		if err != nil {
+			return nil, errors.New("database: postgresql statement stats scan failed")
+		}
+		out = append(out, row)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func scanPostgresSnapshotRow(rows *sql.Rows) (NativeStatementStatRow, error) {
+	var row NativeStatementStatRow
+	var plans, tempRead, sharedHit sql.NullInt64
+	var planTime sql.NullFloat64
+	if err := rows.Scan(
+		&row.EngineFingerprint,
+		&row.DatabaseOrSchema,
+		&row.CallsTotal,
+		&row.TotalExecTimeMS,
+		&row.RowsExaminedOrSharedBlksReadTotal,
+		&row.RowsSentOrRowsReturnedTotal,
+		&row.LockTimeMSOrTempBlksWrittenTotal,
+		&plans,
+		&planTime,
+		&tempRead,
+		&sharedHit,
+	); err != nil {
+		return row, err
+	}
+	if plans.Valid {
+		v := plans.Int64
+		row.PlansTotal = &v
+	}
+	if planTime.Valid {
+		v := planTime.Float64
+		row.TotalPlanTimeMS = &v
+	}
+	if tempRead.Valid {
+		v := tempRead.Int64
+		row.TempBlksReadTotal = &v
+	}
+	if sharedHit.Valid {
+		v := sharedHit.Int64
+		row.SharedBlksHitTotal = &v
+	}
+	return row, nil
 }
 
 // ReadStatementTemplate reads a single normalized SQL template on demand (called only when opening statement detail or running AI diagnosis).

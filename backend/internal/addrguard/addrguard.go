@@ -126,6 +126,16 @@ func ValidateIPFor(purpose Purpose, ip net.IP) error {
 		return ValidateIPFor(purpose, embedded)
 	}
 	v4 := ip.To4()
+	if err := validateCloudMetadataIP(ip, v4); err != nil {
+		return err
+	}
+	if ip.IsLoopback() {
+		return validateLoopbackPurpose(purpose)
+	}
+	return validateReservedIP(ip, v4)
+}
+
+func validateCloudMetadataIP(ip, v4 net.IP) error {
 	if ip.IsLinkLocalUnicast() {
 		return forbiddenIP{ErrCloudMetadataForbidden, "link-local or cloud metadata address rejected"}
 	}
@@ -135,18 +145,23 @@ func ValidateIPFor(purpose Purpose, ip net.IP) error {
 	if v4 == nil && (ip.Equal(awsIMDSv6IP) || ip.Equal(gcpIMDSv6IP)) {
 		return forbiddenIP{ErrCloudMetadataForbidden, "cloud metadata address rejected"}
 	}
-	if ip.IsLoopback() {
-		if loopbackBypassEnabled() {
-			return nil
-		}
-		if (purpose == PurposeDatabase || purpose == PurposeOSC) && allowLoopbackDatabaseEnabled() {
-			return nil
-		}
-		if purpose == PurposeDatabase || purpose == PurposeOSC {
-			return forbiddenIP{ErrLoopbackForbidden, "loopback address rejected (enable outbound.allow_loopback_datasource for local datasource targets)"}
-		}
-		return forbiddenIP{ErrLoopbackForbidden, "loopback address rejected"}
+	return nil
+}
+
+func validateLoopbackPurpose(purpose Purpose) error {
+	if loopbackBypassEnabled() {
+		return nil
 	}
+	if (purpose == PurposeDatabase || purpose == PurposeOSC) && allowLoopbackDatabaseEnabled() {
+		return nil
+	}
+	if purpose == PurposeDatabase || purpose == PurposeOSC {
+		return forbiddenIP{ErrLoopbackForbidden, "loopback address rejected (enable outbound.allow_loopback_datasource for local datasource targets)"}
+	}
+	return forbiddenIP{ErrLoopbackForbidden, "loopback address rejected"}
+}
+
+func validateReservedIP(ip, v4 net.IP) error {
 	if ip.IsUnspecified() {
 		return forbiddenIP{ErrReservedAddressForbidden, "unspecified address rejected"}
 	}
@@ -207,35 +222,46 @@ func ResolvePinned(ctx context.Context, purpose Purpose, host string, port int, 
 		return nil, err
 	}
 	if ip := parseHostIPLiteral(host); ip != nil {
-		if serr := CheckSelfTargetFor(purpose, ip, port, targetDBName); serr != nil {
-			return nil, serr
-		}
-		if v4 := ip.To4(); v4 != nil {
-			return v4, nil
-		}
-		return ip, nil
+		return validatePinnedLiteral(purpose, ip, port, targetDBName)
 	}
-	if resolver == nil {
-		if tr := dialerResolverForTestPtr.Load(); tr != nil {
-			resolver = func(c context.Context, h string) ([]net.IP, error) {
-				addrs, err := tr.LookupIPAddr(c, h)
-				if err != nil {
-					return nil, err
-				}
-				out := make([]net.IP, 0, len(addrs))
-				for _, a := range addrs {
-					out = append(out, a.IP)
-				}
-				return out, nil
-			}
-		} else {
-			resolver = DefaultResolver
-		}
-	}
-	ips, err := resolver(ctx, host)
+	ips, err := pinnedResolver(resolver)(ctx, host)
 	if err != nil || len(ips) == 0 {
 		return nil, forbiddenIP{ErrAddressForbidden, "hostname resolution failed"}
 	}
+	return validateAndPickPinnedIP(purpose, ips, port, targetDBName)
+}
+
+func validatePinnedLiteral(purpose Purpose, ip net.IP, port int, targetDBName string) (net.IP, error) {
+	if serr := CheckSelfTargetFor(purpose, ip, port, targetDBName); serr != nil {
+		return nil, serr
+	}
+	if v4 := ip.To4(); v4 != nil {
+		return v4, nil
+	}
+	return ip, nil
+}
+
+func pinnedResolver(resolver Resolver) Resolver {
+	if resolver != nil {
+		return resolver
+	}
+	if tr := dialerResolverForTestPtr.Load(); tr != nil {
+		return func(c context.Context, h string) ([]net.IP, error) {
+			addrs, err := tr.LookupIPAddr(c, h)
+			if err != nil {
+				return nil, err
+			}
+			out := make([]net.IP, 0, len(addrs))
+			for _, a := range addrs {
+				out = append(out, a.IP)
+			}
+			return out, nil
+		}
+	}
+	return DefaultResolver
+}
+
+func validateAndPickPinnedIP(purpose Purpose, ips []net.IP, port int, targetDBName string) (net.IP, error) {
 	var firstV4, firstAny net.IP
 	for _, ip := range ips {
 		if verr := ValidateIPFor(purpose, ip); verr != nil {

@@ -182,6 +182,29 @@ func pathHasDataSegment(p string) bool {
 // Duplicate key_id values, cross-purpose key material reuse, or multiple encrypt_decrypt keys
 // within a single purpose are fatal startup errors.
 func LoadKeyring(path string) (*Keyring, error) {
+	f, err := loadKeyringFile(path)
+	if err != nil {
+		return nil, err
+	}
+	r := &Keyring{
+		deployment: f.DeploymentID,
+		byID:       map[string][]byte{},
+		metaByID:   map[string]KeyMetadata{},
+		current:    map[string]string{},
+	}
+	// Key material digest -> first seen purpose: reusing the same 32-byte material across purposes
+	// breaks AEAD/HMAC domain separation (contract hmac.key_reuse_with_aead_or_password_hash=forbidden)
+	// and is fatal at load time (SEC-0046 detection surface).
+	materialPurpose := map[[32]byte]string{}
+	for _, item := range f.Keys {
+		if err := addKeyringItem(r, item, materialPurpose); err != nil {
+			return nil, err
+		}
+	}
+	return r, nil
+}
+
+func loadKeyringFile(path string) (*keyringFile, error) {
 	resolved, err := ValidateKeyringFile(path)
 	if err != nil {
 		return nil, err
@@ -206,55 +229,53 @@ func LoadKeyring(path string) (*Keyring, error) {
 	if len(f.Keys) == 0 {
 		return nil, fmt.Errorf("crypto: keyring has no keys")
 	}
-	r := &Keyring{
-		deployment: f.DeploymentID,
-		byID:       map[string][]byte{},
-		metaByID:   map[string]KeyMetadata{},
-		current:    map[string]string{},
+	return &f, nil
+}
+
+func addKeyringItem(r *Keyring, item keyringFileItem, materialPurpose map[[32]byte]string) error {
+	if !keyIDPattern.MatchString(item.KeyID) {
+		return fmt.Errorf("crypto: key_id format invalid")
 	}
-	// Key material digest -> first seen purpose: reusing the same 32-byte material across purposes
-	// breaks AEAD/HMAC domain separation (contract hmac.key_reuse_with_aead_or_password_hash=forbidden)
-	// and is fatal at load time (SEC-0046 detection surface).
-	materialPurpose := map[[32]byte]string{}
-	for _, item := range f.Keys {
-		if !keyIDPattern.MatchString(item.KeyID) {
-			return nil, fmt.Errorf("crypto: key_id format invalid")
-		}
-		if item.Purpose == "" || len(item.Purpose) > 64 {
-			return nil, fmt.Errorf("crypto: key purpose invalid")
-		}
-		status := KeyStatus(item.Status)
-		if status != StatusEncryptDecrypt && status != StatusDecryptOnly {
-			return nil, fmt.Errorf("crypto: key status invalid")
-		}
-		if _, dup := r.byID[item.KeyID]; dup {
-			return nil, fmt.Errorf("crypto: duplicate key id at startup")
-		}
-		material, err := base64.StdEncoding.DecodeString(item.KeyBase64)
-		if err != nil || len(material) != keyBytes {
-			return nil, fmt.Errorf("crypto: key material must be exactly %d bytes", keyBytes)
-		}
-		var digest [32]byte
-		digest = sha256.Sum256(material)
-		if prevPurpose, dup := materialPurpose[digest]; dup && prevPurpose != item.Purpose {
-			return nil, fmt.Errorf("crypto: key material reused across purposes %q and %q (AEAD/HMAC domain separation violated)", prevPurpose, item.Purpose)
-		}
-		materialPurpose[digest] = item.Purpose
-		r.byID[item.KeyID] = material
-		r.metaByID[item.KeyID] = KeyMetadata{
-			KeyID: item.KeyID, Purpose: item.Purpose, Status: status, CreatedAt: item.CreatedAt,
-		}
-		if status == StatusEncryptDecrypt {
-			if prev, dup := r.current[item.Purpose]; dup {
-				return nil, fmt.Errorf("crypto: multiple encrypt_decrypt keys for purpose %q (%s, %s)", item.Purpose, prev, item.KeyID)
-			}
-			r.current[item.Purpose] = item.KeyID
-		}
-		if item.Purpose == HMACPurposeOIDCState {
-			r.hasStateKey = true
+	if item.Purpose == "" || len(item.Purpose) > 64 {
+		return fmt.Errorf("crypto: key purpose invalid")
+	}
+	status := KeyStatus(item.Status)
+	if status != StatusEncryptDecrypt && status != StatusDecryptOnly {
+		return fmt.Errorf("crypto: key status invalid")
+	}
+	if _, dup := r.byID[item.KeyID]; dup {
+		return fmt.Errorf("crypto: duplicate key id at startup")
+	}
+	material, err := base64.StdEncoding.DecodeString(item.KeyBase64)
+	if err != nil || len(material) != keyBytes {
+		return fmt.Errorf("crypto: key material must be exactly %d bytes", keyBytes)
+	}
+	digest := sha256.Sum256(material)
+	if prevPurpose, dup := materialPurpose[digest]; dup && prevPurpose != item.Purpose {
+		return fmt.Errorf("crypto: key material reused across purposes %q and %q (AEAD/HMAC domain separation violated)", prevPurpose, item.Purpose)
+	}
+	materialPurpose[digest] = item.Purpose
+	r.byID[item.KeyID] = material
+	r.metaByID[item.KeyID] = KeyMetadata{
+		KeyID: item.KeyID, Purpose: item.Purpose, Status: status, CreatedAt: item.CreatedAt,
+	}
+	if status == StatusEncryptDecrypt {
+		if err := registerCurrentKey(r, item); err != nil {
+			return err
 		}
 	}
-	return r, nil
+	if item.Purpose == HMACPurposeOIDCState {
+		r.hasStateKey = true
+	}
+	return nil
+}
+
+func registerCurrentKey(r *Keyring, item keyringFileItem) error {
+	if prev, dup := r.current[item.Purpose]; dup {
+		return fmt.Errorf("crypto: multiple encrypt_decrypt keys for purpose %q (%s, %s)", item.Purpose, prev, item.KeyID)
+	}
+	r.current[item.Purpose] = item.KeyID
+	return nil
 }
 
 // HasStateKey reports whether the oidc_state HMAC key is present (must be true before configuring an OIDC Provider).

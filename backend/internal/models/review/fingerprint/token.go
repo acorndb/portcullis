@@ -88,168 +88,186 @@ func tokenizeOnce(sql []byte, flags DialectFlags) (LexOutput, error) {
 	i := 0
 	n := len(sql)
 	for i < n {
-		b := sql[i]
-		switch {
-		case b == ' ' || b == '\t' || b == '\r' || b == '\n' || b == '\v' || b == '\f':
-			i++
-		case b == '-' && i+1 < n && sql[i+1] == '-' && dashDashStartsComment(sql, i, flags):
-			// Line comments terminate at newline or end of input: within a statement slice both produce equivalent tokens.
-			// SEC-0056: MySQL-family -- comments require whitespace / control character
-			// or end-of-line after the second dash — `--x` is two minus operators rather than a comment (otherwise
-			// the semicolon in `SELECT 1 --1; DROP` would be swallowed into a comment, bypassing token-level multi-statement checks).
-			// PG family: -- always starts a line comment.
-			end := indexByteFrom(sql, i, '\n')
-			if end < 0 {
-				out.Comments = append(out.Comments, strings.TrimRight(string(sql[i+2:]), "\r"))
-				i = n
-				continue
+		next, keepOut, err := tokenizeStep(sql, i, flags, &out)
+		if err != nil {
+			if keepOut {
+				return out, err
 			}
-			out.Comments = append(out.Comments, strings.TrimRight(string(sql[i+2:end]), "\r"))
-			i = end + 1
-		case b == '#' && flags.HashLineComment:
-			end := indexByteFrom(sql, i, '\n')
-			if end < 0 {
-				out.Comments = append(out.Comments, strings.TrimRight(string(sql[i+1:]), "\r"))
-				i = n
-				continue
-			}
-			out.Comments = append(out.Comments, strings.TrimRight(string(sql[i+1:end]), "\r"))
-			i = end + 1
-		case b == '/' && i+1 < n && sql[i+1] == '*':
-			body, bodyOffset, next, kind, err := scanBlockComment(sql, i, flags)
-			if err != nil {
-				if errors.Is(err, ErrUnterminated) {
-					return out, ErrUnterminated
-				}
-				return LexOutput{}, err
-			}
-			switch kind {
-			case blockCommentHint:
-				out.Hints = append(out.Hints, hintKind(body))
-			case blockCommentVersion:
-				// The leading "!" + version digits is an execution condition, not SQL content: strip it before lexing,
-				// otherwise version numbers would pollute parameter counts and literal type statistics.
-				sqlBody, headerLen := stripVersionHeader(body)
-				inner, err := Tokenize([]byte(sqlBody), flags)
-				if err != nil {
-					// Executable comment bodies are SQL that the server will parse: inner lexical failures
-					// (unterminated literals or comments) must fail closed rather than treating a truncated
-					// token prefix as a complete statement for classification (NEW-QUERY-05).
-					return out, ErrUnterminated
-				}
-				for _, t := range inner.Tokens {
-					t.Start += bodyOffset + headerLen
-					t.End += bodyOffset + headerLen
-					out.Tokens = append(out.Tokens, t)
-				}
-				out.Comments = append(out.Comments, inner.Comments...)
-				out.Hints = append(out.Hints, inner.Hints...)
-				out.Features = append(out.Features, "version_comment")
-			default:
-				out.Comments = append(out.Comments, body)
-			}
-			i = next
-		case b == '\'':
-			tok, next, err := scanQuoted(sql, i, '\'', flags.BackslashEscape)
-			if err != nil {
-				if errors.Is(err, ErrUnterminated) {
-					return out, ErrUnterminated
-				}
-				return LexOutput{}, err
-			}
-			tok.Start, tok.End = i, next
-			out.Tokens = append(out.Tokens, tok)
-			i = next
-		case b == '"' && flags.DoubleQuoteIdent:
-			tok, next, err := scanQuotedIdent(sql, i, '"')
-			if err != nil {
-				if errors.Is(err, ErrUnterminated) {
-					return out, ErrUnterminated
-				}
-				return LexOutput{}, err
-			}
-			tok.Start, tok.End = i, next
-			out.Tokens = append(out.Tokens, tok)
-			i = next
-		case b == '"' && !flags.DoubleQuoteIdent:
-			tok, next, err := scanQuoted(sql, i, '"', flags.BackslashEscape)
-			if err != nil {
-				if errors.Is(err, ErrUnterminated) {
-					return out, ErrUnterminated
-				}
-				return LexOutput{}, err
-			}
-			tok.Start, tok.End = i, next
-			out.Tokens = append(out.Tokens, tok)
-			i = next
-		case b == '`' && flags.BacktickIdent:
-			tok, next, err := scanQuotedIdent(sql, i, '`')
-			if err != nil {
-				if errors.Is(err, ErrUnterminated) {
-					return out, ErrUnterminated
-				}
-				return LexOutput{}, err
-			}
-			tok.Start, tok.End = i, next
-			out.Tokens = append(out.Tokens, tok)
-			i = next
-		case b == '$' && (flags.DollarQuote || flags.DollarParam):
-			tok, next, err := scanDollar(sql, i, flags)
-			if err != nil {
-				if errors.Is(err, ErrUnterminated) {
-					return out, ErrUnterminated
-				}
-				return LexOutput{}, err
-			}
-			tok.Start, tok.End = i, next
-			out.Tokens = append(out.Tokens, tok)
-			i = next
-		case isDigit(b) || b == '.' && i+1 < n && isDigit(sql[i+1]):
-			tok, next, err := scanNumber(sql, i)
-			if err != nil {
-				return LexOutput{}, err
-			}
-			tok.Start, tok.End = i, next
-			out.Tokens = append(out.Tokens, tok)
-			i = next
-		case isWordStart(b):
-			tok, next, err := scanWord(sql, i)
-			if err != nil {
-				return LexOutput{}, err
-			}
-			// String introducers: X'1F'/B'01'/E'...'/N'...'.
-			// E'' literals always enable backslash escaping (PG semantics); others follow the dialect family.
-			if len(tok.Text) == 1 && i+1 < n && sql[i+1] == '\'' {
-				c := tok.Text[0]
-				if c == 'x' || c == 'b' || c == 'e' || c == 'n' {
-					escape := c == 'e' || flags.BackslashEscape
-					str, next2, err := scanQuoted(sql, i+1, '\'', escape)
-					if err != nil {
-						if errors.Is(err, ErrUnterminated) {
-							return out, ErrUnterminated
-						}
-						return LexOutput{}, err
-					}
-					str.Prefix = upper(c)
-					str.Start, str.End = i, next2
-					out.Tokens = append(out.Tokens, str)
-					i = next2
-					continue
-				}
-			}
-			tok.Start, tok.End = i, next
-			out.Tokens = append(out.Tokens, tok)
-			i = next
-		default:
-			op, size := scanPunct(sql, i)
-			if size == 0 {
-				return LexOutput{}, fmt.Errorf("fingerprint: unclassifiable byte %#x at offset %d", b, i)
-			}
-			out.Tokens = append(out.Tokens, Token{Kind: TokPunct, Text: op, Start: i, End: i + size})
-			i += size
+			return LexOutput{}, err
 		}
+		i = next
 	}
 	return out, nil
+}
+
+func tokenizeStep(sql []byte, i int, flags DialectFlags, out *LexOutput) (int, bool, error) {
+	b := sql[i]
+	n := len(sql)
+	switch {
+	case isSpaceByte(b):
+		return i + 1, false, nil
+	case b == '-' && i+1 < n && sql[i+1] == '-' && dashDashStartsComment(sql, i, flags):
+		// Line comments terminate at newline or end of input: within a statement slice both produce equivalent tokens.
+		// SEC-0056: MySQL-family -- comments require whitespace / control character
+		// or end-of-line after the second dash — `--x` is two minus operators rather than a comment (otherwise
+		// the semicolon in `SELECT 1 --1; DROP` would be swallowed into a comment, bypassing token-level multi-statement checks).
+		// PG family: -- always starts a line comment.
+		return scanLineComment(sql, i, i+2, out), false, nil
+	case b == '#' && flags.HashLineComment:
+		return scanLineComment(sql, i, i+1, out), false, nil
+	case b == '/' && i+1 < n && sql[i+1] == '*':
+		return appendBlockCommentToken(sql, i, flags, out)
+	case b == '\'':
+		return appendQuotedToken(sql, i, '\'', flags.BackslashEscape, out)
+	case b == '"' && flags.DoubleQuoteIdent:
+		return appendQuotedIdentToken(sql, i, '"', out)
+	case b == '"' && !flags.DoubleQuoteIdent:
+		return appendQuotedToken(sql, i, '"', flags.BackslashEscape, out)
+	case b == '`' && flags.BacktickIdent:
+		return appendQuotedIdentToken(sql, i, '`', out)
+	case b == '$' && (flags.DollarQuote || flags.DollarParam):
+		return appendDollarToken(sql, i, flags, out)
+	case isDigit(b) || b == '.' && i+1 < n && isDigit(sql[i+1]):
+		return appendNumberToken(sql, i, out)
+	case isWordStart(b):
+		return appendWordToken(sql, i, flags, out)
+	default:
+		op, size := scanPunct(sql, i)
+		if size == 0 {
+			return 0, false, fmt.Errorf("fingerprint: unclassifiable byte %#x at offset %d", b, i)
+		}
+		out.Tokens = append(out.Tokens, Token{Kind: TokPunct, Text: op, Start: i, End: i + size})
+		return i + size, false, nil
+	}
+}
+
+func isSpaceByte(b byte) bool {
+	return b == ' ' || b == '\t' || b == '\r' || b == '\n' || b == '\v' || b == '\f'
+}
+
+func scanLineComment(sql []byte, i, contentStart int, out *LexOutput) int {
+	end := indexByteFrom(sql, i, '\n')
+	if end < 0 {
+		out.Comments = append(out.Comments, strings.TrimRight(string(sql[contentStart:]), "\r"))
+		return len(sql)
+	}
+	out.Comments = append(out.Comments, strings.TrimRight(string(sql[contentStart:end]), "\r"))
+	return end + 1
+}
+
+func appendBlockCommentToken(sql []byte, i int, flags DialectFlags, out *LexOutput) (int, bool, error) {
+	body, bodyOffset, next, kind, err := scanBlockComment(sql, i, flags)
+	if err != nil {
+		if errors.Is(err, ErrUnterminated) {
+			return 0, true, ErrUnterminated
+		}
+		return 0, false, err
+	}
+	switch kind {
+	case blockCommentHint:
+		out.Hints = append(out.Hints, hintKind(body))
+	case blockCommentVersion:
+		// The leading "!" + version digits is an execution condition, not SQL content: strip it before lexing,
+		// otherwise version numbers would pollute parameter counts and literal type statistics.
+		sqlBody, headerLen := stripVersionHeader(body)
+		inner, err := Tokenize([]byte(sqlBody), flags)
+		if err != nil {
+			// Executable comment bodies are SQL that the server will parse: inner lexical failures
+			// (unterminated literals or comments) must fail closed rather than treating a truncated
+			// token prefix as a complete statement for classification (NEW-QUERY-05).
+			return 0, true, ErrUnterminated
+		}
+		for _, t := range inner.Tokens {
+			t.Start += bodyOffset + headerLen
+			t.End += bodyOffset + headerLen
+			out.Tokens = append(out.Tokens, t)
+		}
+		out.Comments = append(out.Comments, inner.Comments...)
+		out.Hints = append(out.Hints, inner.Hints...)
+		out.Features = append(out.Features, "version_comment")
+	default:
+		out.Comments = append(out.Comments, body)
+	}
+	return next, false, nil
+}
+
+func appendQuotedToken(sql []byte, i int, quote byte, backslash bool, out *LexOutput) (int, bool, error) {
+	tok, next, err := scanQuoted(sql, i, quote, backslash)
+	if err != nil {
+		if errors.Is(err, ErrUnterminated) {
+			return 0, true, ErrUnterminated
+		}
+		return 0, false, err
+	}
+	tok.Start, tok.End = i, next
+	out.Tokens = append(out.Tokens, tok)
+	return next, false, nil
+}
+
+func appendQuotedIdentToken(sql []byte, i int, quote byte, out *LexOutput) (int, bool, error) {
+	tok, next, err := scanQuotedIdent(sql, i, quote)
+	if err != nil {
+		if errors.Is(err, ErrUnterminated) {
+			return 0, true, ErrUnterminated
+		}
+		return 0, false, err
+	}
+	tok.Start, tok.End = i, next
+	out.Tokens = append(out.Tokens, tok)
+	return next, false, nil
+}
+
+func appendDollarToken(sql []byte, i int, flags DialectFlags, out *LexOutput) (int, bool, error) {
+	tok, next, err := scanDollar(sql, i, flags)
+	if err != nil {
+		if errors.Is(err, ErrUnterminated) {
+			return 0, true, ErrUnterminated
+		}
+		return 0, false, err
+	}
+	tok.Start, tok.End = i, next
+	out.Tokens = append(out.Tokens, tok)
+	return next, false, nil
+}
+
+func appendNumberToken(sql []byte, i int, out *LexOutput) (int, bool, error) {
+	tok, next, err := scanNumber(sql, i)
+	if err != nil {
+		return 0, false, err
+	}
+	tok.Start, tok.End = i, next
+	out.Tokens = append(out.Tokens, tok)
+	return next, false, nil
+}
+
+func appendWordToken(sql []byte, i int, flags DialectFlags, out *LexOutput) (int, bool, error) {
+	n := len(sql)
+	tok, next, err := scanWord(sql, i)
+	if err != nil {
+		return 0, false, err
+	}
+	// String introducers: X'1F'/B'01'/E'...'/N'...'.
+	// E'' literals always enable backslash escaping (PG semantics); others follow the dialect family.
+	if len(tok.Text) == 1 && i+1 < n && sql[i+1] == '\'' {
+		c := tok.Text[0]
+		if c == 'x' || c == 'b' || c == 'e' || c == 'n' {
+			escape := c == 'e' || flags.BackslashEscape
+			str, next2, err := scanQuoted(sql, i+1, '\'', escape)
+			if err != nil {
+				if errors.Is(err, ErrUnterminated) {
+					return 0, true, ErrUnterminated
+				}
+				return 0, false, err
+			}
+			str.Prefix = upper(c)
+			str.Start, str.End = i, next2
+			out.Tokens = append(out.Tokens, str)
+			return next2, false, nil
+		}
+	}
+	tok.Start, tok.End = i, next
+	out.Tokens = append(out.Tokens, tok)
+	return next, false, nil
 }
 
 // dashDashStartsComment determines whether -- enters a line comment.
@@ -529,21 +547,11 @@ func scanDollar(sql []byte, start int, flags DialectFlags) (Token, int, error) {
 
 // scanNumber scans numeric literals (integer / decimal / scientific notation / hexadecimal).
 func scanNumber(sql []byte, start int) (Token, int, error) {
-	i := start
 	n := len(sql)
 	if sql[start] == '0' && start+1 < n && (sql[start+1] == 'x' || sql[start+1] == 'X') {
-		i = start + 2
-		for i < n && isHexByte(sql[i]) {
-			i++
-		}
-		if i == start+2 {
-			return Token{}, 0, fmt.Errorf("fingerprint: malformed hex literal at offset %d", start)
-		}
-		if i < n && isWordStart(sql[i]) {
-			return Token{}, 0, fmt.Errorf("fingerprint: invalid token after hex literal at offset %d", i)
-		}
-		return Token{Kind: TokNumber, Text: string(sql[start:i])}, i, nil
+		return scanHexNumber(sql, start)
 	}
+	i := start
 	for i < n && isDigit(sql[i]) {
 		i++
 	}
@@ -553,22 +561,44 @@ func scanNumber(sql []byte, start int) (Token, int, error) {
 			i++
 		}
 	}
-	if i < n && (sql[i] == 'e' || sql[i] == 'E') {
-		j := i + 1
-		if j < n && (sql[j] == '+' || sql[j] == '-') {
-			j++
-		}
-		if j < n && isDigit(sql[j]) {
-			for j < n && isDigit(sql[j]) {
-				j++
-			}
-			i = j
-		}
-	}
+	i = scanExponentEnd(sql, i)
 	if i < n && isWordStart(sql[i]) {
 		return Token{}, 0, fmt.Errorf("fingerprint: invalid token after number literal at offset %d", i)
 	}
 	return Token{Kind: TokNumber, Text: strings.ToLower(string(sql[start:i]))}, i, nil
+}
+
+func scanHexNumber(sql []byte, start int) (Token, int, error) {
+	n := len(sql)
+	i := start + 2
+	for i < n && isHexByte(sql[i]) {
+		i++
+	}
+	if i == start+2 {
+		return Token{}, 0, fmt.Errorf("fingerprint: malformed hex literal at offset %d", start)
+	}
+	if i < n && isWordStart(sql[i]) {
+		return Token{}, 0, fmt.Errorf("fingerprint: invalid token after hex literal at offset %d", i)
+	}
+	return Token{Kind: TokNumber, Text: string(sql[start:i])}, i, nil
+}
+
+func scanExponentEnd(sql []byte, i int) int {
+	n := len(sql)
+	if i >= n || (sql[i] != 'e' && sql[i] != 'E') {
+		return i
+	}
+	j := i + 1
+	if j < n && (sql[j] == '+' || sql[j] == '-') {
+		j++
+	}
+	if j >= n || !isDigit(sql[j]) {
+		return i
+	}
+	for j < n && isDigit(sql[j]) {
+		j++
+	}
+	return j
 }
 
 // scanWord scans bare words (keywords or identifiers).

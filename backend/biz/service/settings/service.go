@@ -272,66 +272,17 @@ func (s *Service) Assess(ctx context.Context, namespace string, proposed json.Ra
 //   - low-impact fields: recorded only in changed_paths without generating effects entries.
 func (s *Service) summarize(ctx context.Context, namespace string, cur, normalized map[string]any, impacts map[string]string) (ImpactSummary, error) {
 	summary := ImpactSummary{Level: "low", ChangedPaths: []string{}, Effects: []ImpactEffect{}}
-	changed := func(key string, newVal any) bool {
-		if cur == nil {
-			return true
-		}
-		old, ok := cur[key]
-		return !ok || fmt.Sprint(old) != fmt.Sprint(newVal)
-	}
 	seenEffect := map[string]bool{}
-	addEffect := func(kind, consequence string, count int64) {
-		key := kind + "/" + consequence
-		if seenEffect[key] {
-			return
-		}
-		seenEffect[key] = true
-		summary.Effects = append(summary.Effects, ImpactEffect{
-			Kind: kind, Count: count, Consequence: consequence})
-	}
-	boolVal := func(m map[string]any, key string, def bool) bool {
-		if m == nil {
-			return def
-		}
-		v, ok := m[key]
-		if !ok {
-			return def
-		}
-		b, ok := v.(bool)
-		if !ok {
-			return def
-		}
-		return b
-	}
 	for k, im := range impacts {
-		if !changed(k, normalized[k]) {
+		if !settingsValueChanged(cur, k, normalized[k]) {
 			continue
 		}
 		summary.ChangedPaths = append(summary.ChangedPaths, "/"+k)
 		if im == "high" || im == "immediate" {
 			summary.Level = "high"
 		}
-		switch {
-		case namespace == NsQuery && k == "approval_enabled":
-			count, err := s.repo.CountActiveQueryGrants(ctx)
-			if err != nil {
-				return summary, err
-			}
-			if boolVal(cur, "approval_enabled", true) {
-				// true -> false: existing grants remain valid; approval is simply no longer required.
-				addEffect("active_query_grants", "unchanged", count)
-			} else {
-				// false -> true: direct-access grants are revoked immediately (PRD 10 §3).
-				addEffect("active_query_grants", "revoked", count)
-			}
-		case namespace == NsExecution && (k == "restriction_enabled" || k == "windows" || k == "osc"):
-			count, err := s.repo.CountScheduledExecutions(ctx)
-			if err != nil {
-				return summary, err
-			}
-			addEffect("scheduled_executions", "applies_immediately", count)
-		case im == "immediate":
-			addEffect("future_operations", "applies_immediately", 0)
+		if err := s.appendImpactEffect(ctx, namespace, k, cur, im, &summary, seenEffect); err != nil {
+			return summary, err
 		}
 	}
 	// Deterministic output: map iteration order is randomized, so sort keys to keep assessment/audit/revision
@@ -344,6 +295,65 @@ func (s *Service) summarize(ctx context.Context, namespace string, cur, normaliz
 		return summary.Effects[i].Consequence < summary.Effects[j].Consequence
 	})
 	return summary, nil
+}
+
+func settingsValueChanged(cur map[string]any, key string, newVal any) bool {
+	if cur == nil {
+		return true
+	}
+	old, ok := cur[key]
+	return !ok || fmt.Sprint(old) != fmt.Sprint(newVal)
+}
+
+func settingsBoolValue(m map[string]any, key string, def bool) bool {
+	if m == nil {
+		return def
+	}
+	v, ok := m[key]
+	if !ok {
+		return def
+	}
+	b, ok := v.(bool)
+	if !ok {
+		return def
+	}
+	return b
+}
+
+func addImpactEffect(summary *ImpactSummary, seen map[string]bool, kind, consequence string, count int64) {
+	key := kind + "/" + consequence
+	if seen[key] {
+		return
+	}
+	seen[key] = true
+	summary.Effects = append(summary.Effects, ImpactEffect{
+		Kind: kind, Count: count, Consequence: consequence})
+}
+
+func (s *Service) appendImpactEffect(ctx context.Context, namespace, key string, cur map[string]any, impact string, summary *ImpactSummary, seen map[string]bool) error {
+	switch {
+	case namespace == NsQuery && key == "approval_enabled":
+		count, err := s.repo.CountActiveQueryGrants(ctx)
+		if err != nil {
+			return err
+		}
+		if settingsBoolValue(cur, "approval_enabled", true) {
+			// true -> false: existing grants remain valid; approval is simply no longer required.
+			addImpactEffect(summary, seen, "active_query_grants", "unchanged", count)
+		} else {
+			// false -> true: direct-access grants are revoked immediately (PRD 10 §3).
+			addImpactEffect(summary, seen, "active_query_grants", "revoked", count)
+		}
+	case namespace == NsExecution && (key == "restriction_enabled" || key == "windows" || key == "osc"):
+		count, err := s.repo.CountScheduledExecutions(ctx)
+		if err != nil {
+			return err
+		}
+		addImpactEffect(summary, seen, "scheduled_executions", "applies_immediately", count)
+	case impact == "immediate":
+		addImpactEffect(summary, seen, "future_operations", "applies_immediately", 0)
+	}
+	return nil
 }
 
 // countActiveQueryGrants counts currently valid (active and unexpired) direct query access grants.

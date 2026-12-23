@@ -54,65 +54,86 @@ func ExtractComparisonTokens(anonymized string) []string {
 
 func scanComparisonTokens(s string, emit func(string)) {
 	n := len(s)
-	i := 0
-	for i < n {
+	for i := 0; i < n; {
 		b := s[i]
 		switch {
 		case isASCIIAlpha(b) || b == '_':
-			j := i + 1
-			for j < n && isTokenRune(s[j]) {
-				j++
-			}
-			tok := s[i:j]
-			if !isAnonToken(tok) {
-				emit(strings.ToLower(tok))
-			}
-			i = j
+			i = scanIdentToken(s, i, emit)
 		case b == ':':
-			if i+1 < n && isPlaceholderBodyByte(s[i+1]) {
-				j := i + 2
-				for j < n && isPlaceholderBodyByte(s[j]) {
-					j++
-				}
-				i = j
-			} else {
-				i++
-			}
+			i = scanPlaceholderToken(s, i)
 		case b == '[':
-			j := i + 1
-			for j < n && s[j] >= '0' && s[j] <= '9' {
-				j++
-			}
-			if j > i+1 && j < n && s[j] == ']' {
-				i = j + 1
-			} else {
-				i++
-			}
+			i = scanBracketedNumberToken(s, i)
 		case b >= '0' && b <= '9':
-			j := i + 1
-			for j < n && s[j] >= '0' && s[j] <= '9' {
-				j++
-			}
-			if j+1 < n && s[j] == '.' && s[j+1] >= '0' && s[j+1] <= '9' {
-				j += 2
-				for j < n && s[j] >= '0' && s[j] <= '9' {
-					j++
-				}
-			}
-			emit(s[i:j])
-			i = j
+			i = scanNumberToken(s, i, emit)
 		case b < utf8.RuneSelf:
 			// Single-byte non-token ASCII runes (including whitespace, newlines, and punctuation)
 			// match the trailing `.` (or are skipped as `\n`) and are always discarded.
 			i++
 		default:
-			rn, size := utf8.DecodeRuneInString(s[i:])
-			if size > 1 && !unicode.IsSpace(rn) {
-				emit(strings.ToLower(s[i : i+size]))
-			}
-			i += size
+			i = scanNonASCIIToken(s, i, emit)
 		}
 	}
+}
+
+func scanIdentToken(s string, i int, emit func(string)) int {
+	n := len(s)
+	j := i + 1
+	for j < n && isTokenRune(s[j]) {
+		j++
+	}
+	tok := s[i:j]
+	if !isAnonToken(tok) {
+		emit(strings.ToLower(tok))
+	}
+	return j
+}
+
+func scanPlaceholderToken(s string, i int) int {
+	n := len(s)
+	if i+1 >= n || !isPlaceholderBodyByte(s[i+1]) {
+		return i + 1
+	}
+	j := i + 2
+	for j < n && isPlaceholderBodyByte(s[j]) {
+		j++
+	}
+	return j
+}
+
+func scanBracketedNumberToken(s string, i int) int {
+	n := len(s)
+	j := i + 1
+	for j < n && s[j] >= '0' && s[j] <= '9' {
+		j++
+	}
+	if j > i+1 && j < n && s[j] == ']' {
+		return j + 1
+	}
+	return i + 1
+}
+
+func scanNumberToken(s string, i int, emit func(string)) int {
+	n := len(s)
+	j := i + 1
+	for j < n && s[j] >= '0' && s[j] <= '9' {
+		j++
+	}
+	if j+1 < n && s[j] == '.' && s[j+1] >= '0' && s[j+1] <= '9' {
+		j += 2
+		for j < n && s[j] >= '0' && s[j] <= '9' {
+			j++
+		}
+	}
+	emit(s[i:j])
+	return j
+}
+
+func scanNonASCIIToken(s string, i int, emit func(string)) int {
+	rn, size := utf8.DecodeRuneInString(s[i:])
+	if size > 1 && !unicode.IsSpace(rn) {
+		emit(strings.ToLower(s[i : i+size]))
+	}
+	return i + size
 }
 
 func isASCIIAlpha(b byte) bool {

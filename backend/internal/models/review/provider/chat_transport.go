@@ -86,6 +86,28 @@ func PostChatCompletionWithOverflowHeal(
 	ep Endpoint,
 	req ChatCompletionTransportRequest,
 ) (*http.Response, error) {
+	errDomain, callerTag := resolveTransportLabels(req)
+
+	endpointURL, err := ChatCompletionsURL(ep.BaseURL)
+	if err != nil {
+		return nil, fmt.Errorf("%s: invalid provider base_url: %w", errDomain, err)
+	}
+
+	sysPrompt, userContent := applyPromptJSONHints(ep, req)
+	promptMsgs := []PromptMessage{
+		{Role: "system", Content: sysPrompt},
+		{Role: "user", Content: userContent},
+	}
+	effMax := ResolveMaxTokens(ep.Configuration, promptMsgs)
+	reqBody := buildChatCompletionBody(ep, req.Stream, sysPrompt, userContent, effMax)
+
+	if hc == nil {
+		hc = NewHTTPClient()
+	}
+	return postWithOverflowHeal(ctx, hc, endpointURL, ep, reqBody, effMax, errDomain, callerTag)
+}
+
+func resolveTransportLabels(req ChatCompletionTransportRequest) (string, string) {
 	errDomain := strings.TrimSpace(req.ErrorDomain)
 	if errDomain == "" {
 		errDomain = "provider"
@@ -94,12 +116,10 @@ func PostChatCompletionWithOverflowHeal(
 	if callerTag == "" {
 		callerTag = "provider_chat_transport"
 	}
+	return errDomain, callerTag
+}
 
-	endpointURL, err := ChatCompletionsURL(ep.BaseURL)
-	if err != nil {
-		return nil, fmt.Errorf("%s: invalid provider base_url: %w", errDomain, err)
-	}
-
+func applyPromptJSONHints(ep Endpoint, req ChatCompletionTransportRequest) (string, string) {
 	sysPrompt := req.SystemPrompt
 	userContent := req.UserContent
 	// SAN endpoints carry strict byte-locked compact contracts and must never have their prompts mutated.
@@ -111,13 +131,10 @@ func PostChatCompletionWithOverflowHeal(
 			userContent += "\n\nRespond with a valid json object."
 		}
 	}
+	return sysPrompt, userContent
+}
 
-	promptMsgs := []PromptMessage{
-		{Role: "system", Content: sysPrompt},
-		{Role: "user", Content: userContent},
-	}
-	effMax := ResolveMaxTokens(ep.Configuration, promptMsgs)
-
+func buildChatCompletionBody(ep Endpoint, stream bool, sysPrompt, userContent string, effMax int) map[string]any {
 	reqBody := map[string]any{
 		"model": ep.ModelName,
 		"messages": []map[string]string{
@@ -128,22 +145,37 @@ func PostChatCompletionWithOverflowHeal(
 			"type": "json_object",
 		},
 	}
-	if req.Stream {
+	if stream {
 		reqBody["stream"] = true
 		reqBody["stream_options"] = map[string]any{
 			"include_usage": true,
 		}
 	}
 	ApplyChatGenerationParams(reqBody, ep.Configuration, effMax)
+	return reqBody
+}
 
-	if hc == nil {
-		hc = NewHTTPClient()
-	}
+type overflowHealState struct {
+	sentMax      int
+	nextMax      int
+	maxCtx       int
+	promptTokens int
+}
 
-	healedSentMax := 0
-	healedNextMax := 0
-	healedMaxCtx := 0
-	healedPromptTokens := 0
+func (s overflowHealState) record(outcome, callerTag, modelName string) {
+	RecordOverflowHeal(outcome, callerTag, modelName, s.sentMax, s.nextMax, s.maxCtx, s.promptTokens)
+}
+
+func postWithOverflowHeal(
+	ctx context.Context,
+	hc *HTTPClient,
+	endpointURL string,
+	ep Endpoint,
+	reqBody map[string]any,
+	effMax int,
+	errDomain, callerTag string,
+) (*http.Response, error) {
+	var heal overflowHealState
 	for attempt := 0; attempt < 2; attempt++ {
 		rawReq, err := json.Marshal(reqBody)
 		if err != nil {
@@ -156,18 +188,18 @@ func PostChatCompletionWithOverflowHeal(
 
 		resp, err := hc.Inner.Do(httpReq)
 		if err != nil {
-			if healedSentMax > 0 {
-				RecordOverflowHeal(OverflowHealOutcomeFastFail, callerTag, ep.ModelName, healedSentMax, healedNextMax, healedMaxCtx, healedPromptTokens)
+			if heal.sentMax > 0 {
+				heal.record(OverflowHealOutcomeFastFail, callerTag, ep.ModelName)
 			}
 			return nil, err
 		}
 		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
-			if healedSentMax > 0 {
+			if heal.sentMax > 0 {
 				outcome := OverflowHealOutcomeHealed
-				if healedNextMax == 0 {
+				if heal.nextMax == 0 {
 					outcome = OverflowHealOutcomeFallbackNoMaxTokens
 				}
-				RecordOverflowHeal(outcome, callerTag, ep.ModelName, healedSentMax, healedNextMax, healedMaxCtx, healedPromptTokens)
+				heal.record(outcome, callerTag, ep.ModelName)
 			}
 			return resp, nil
 		}
@@ -180,30 +212,54 @@ func PostChatCompletionWithOverflowHeal(
 			RawBody:  strings.TrimSpace(string(errBody)),
 		}
 		if attempt == 0 {
-			rawErr := string(errBody)
-			retry, nextMax, promptTooLong := ResolveContextOverflowRetry(effMax, resp.StatusCode, rawErr)
-			maxCtx, promptTokens, _ := ParseContextLengthOverflow(rawErr)
-			if promptTooLong {
-				RecordOverflowHeal(OverflowHealOutcomeFastFail, callerTag, ep.ModelName, effMax, 0, maxCtx, promptTokens)
-				return nil, fmt.Errorf("%s: prompt exceeds model context window: %w", errDomain, statusErr)
+			nextMax, retry, failure := resolveOverflowRetry(reqBody, effMax, resp.StatusCode, errBody, statusErr, errDomain, &heal, callerTag, ep.ModelName)
+			if failure != nil {
+				return nil, failure
 			}
 			if retry {
-				healedSentMax = effMax
-				healedNextMax = nextMax
-				healedMaxCtx = maxCtx
-				healedPromptTokens = promptTokens
-				if nextMax > 0 {
-					reqBody["max_tokens"] = nextMax
-				} else {
-					delete(reqBody, "max_tokens")
-				}
 				effMax = nextMax
 				continue
 			}
-		} else if healedSentMax > 0 {
-			RecordOverflowHeal(OverflowHealOutcomeFastFail, callerTag, ep.ModelName, healedSentMax, healedNextMax, healedMaxCtx, healedPromptTokens)
+			return nil, statusErr
+		}
+		if heal.sentMax > 0 {
+			heal.record(OverflowHealOutcomeFastFail, callerTag, ep.ModelName)
 		}
 		return nil, statusErr
 	}
 	return nil, errors.New("provider: unexpected overflow retry termination")
+}
+
+// resolveOverflowRetry evaluates a first-attempt error response. It returns retry=true with the
+// next max_tokens when a retry is warranted, or a non-nil failure when the response is terminal.
+func resolveOverflowRetry(
+	reqBody map[string]any,
+	effMax int,
+	statusCode int,
+	errBody []byte,
+	statusErr *HTTPStatusError,
+	errDomain string,
+	heal *overflowHealState,
+	callerTag, modelName string,
+) (nextMax int, retry bool, failure error) {
+	rawErr := string(errBody)
+	retryOK, next, promptTooLong := ResolveContextOverflowRetry(effMax, statusCode, rawErr)
+	maxCtx, promptTokens, _ := ParseContextLengthOverflow(rawErr)
+	if promptTooLong {
+		RecordOverflowHeal(OverflowHealOutcomeFastFail, callerTag, modelName, effMax, 0, maxCtx, promptTokens)
+		return 0, false, fmt.Errorf("%s: prompt exceeds model context window: %w", errDomain, statusErr)
+	}
+	if !retryOK {
+		return 0, false, statusErr
+	}
+	heal.sentMax = effMax
+	heal.nextMax = next
+	heal.maxCtx = maxCtx
+	heal.promptTokens = promptTokens
+	if next > 0 {
+		reqBody["max_tokens"] = next
+	} else {
+		delete(reqBody, "max_tokens")
+	}
+	return next, true, nil
 }

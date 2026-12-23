@@ -117,6 +117,18 @@ func (r *Runner) Cancel(dir string) {
 	}
 }
 
+// trackRunning records a running cancellation handle and returns a function that removes it.
+func (r *Runner) trackRunning(dir string, cancel context.CancelFunc) func() {
+	r.mu.Lock()
+	r.running[dir] = cancel
+	r.mu.Unlock()
+	return func() {
+		r.mu.Lock()
+		delete(r.running, dir)
+		r.mu.Unlock()
+	}
+}
+
 // Run executes gh-ost directly in-process via Go function calls when BinaryPath is empty or
 // BuiltinInProcessGhOstPath, or runs an external pinned binary when explicitly configured for testing.
 func (r *Runner) Run(ctx context.Context, job *Job, hooks Hooks) (*Outcome, error) {
@@ -131,16 +143,35 @@ func (r *Runner) Run(ctx context.Context, job *Job, hooks Hooks) (*Outcome, erro
 	}
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	r.mu.Lock()
-	r.running[job.Dir] = cancel
-	r.mu.Unlock()
-	defer func() {
-		r.mu.Lock()
-		delete(r.running, job.Dir)
-		r.mu.Unlock()
-	}()
+	untrack := r.trackRunning(job.Dir, cancel)
+	defer untrack()
 
 	out := &Outcome{Phase: PhasePreflight, ResidualState: ResidualNotChecked, ProgressBps: 0, RowsCopied: 0}
+	cmd := newExternalCommand(runCtx, job)
+	stdoutPipe, stderrPipe, err := startExternalCommand(cmd, job)
+	if err != nil {
+		return nil, err
+	}
+
+	// Bounded output parsing (redaction + progress + heartbeat).
+	parser := newOutputParser(out, hooks)
+	waitErr := waitExternalCommand(cmd, parser, stdoutPipe, stderrPipe)
+
+	// Classify process exit status.
+	classifyExternalExit(out, waitErr, ctx, runCtx)
+	if hooks.OnProgress != nil {
+		hooks.OnProgress(out.Phase, out.ProgressBps, out.RowsCopied)
+	}
+	// Residual inspection (checks socket/ghost tables even on success without copy side effects;
+	// nil Inspector yields not_checked, which is only permissible on exit code 0).
+	if job.Inspector != nil {
+		inspectExternalResidual(job, out, ctx)
+	}
+	out.StdoutTail = parser.tail()
+	return out, nil
+}
+
+func newExternalCommand(runCtx context.Context, job *Job) *exec.Cmd {
 	cmd := exec.CommandContext(runCtx, job.BinaryPath, job.Argv...)
 	cmd.Dir = job.Dir
 	// Minimize environment: inherit only PATH/HOME/TZ and strip everything else (reducing credential leakage surface).
@@ -157,21 +188,25 @@ func (r *Runner) Run(ctx context.Context, job *Job, hooks Hooks) (*Outcome, erro
 		}
 		cmd.WaitDelay = 15 * time.Second
 	}
+	return cmd
+}
+
+func startExternalCommand(cmd *exec.Cmd, job *Job) (io.ReadCloser, io.ReadCloser, error) {
 	// Dedicated ask-pass stdin pipe: write the password once and close immediately (read on gh-ost prompt).
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	stdoutPipe, err := cmd.StdoutPipe()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	stderrPipe, err := cmd.StderrPipe()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err := cmd.Start(); err != nil {
-		return nil, fmt.Errorf("osc: spawn failed")
+		return nil, nil, fmt.Errorf("osc: spawn failed")
 	}
 	// Password is sent only as bytes over the stdin pipe, and its reference is dropped immediately afterward.
 	if _, werr := io.WriteString(stdin, job.Password+"\n"); werr != nil {
@@ -179,9 +214,10 @@ func (r *Runner) Run(ctx context.Context, job *Job, hooks Hooks) (*Outcome, erro
 	}
 	job.Password = ""
 	_ = stdin.Close()
+	return stdoutPipe, stderrPipe, nil
+}
 
-	// Bounded output parsing (redaction + progress + heartbeat).
-	parser := newOutputParser(out, hooks)
+func waitExternalCommand(cmd *exec.Cmd, parser *outputParser, stdoutPipe, stderrPipe io.Reader) error {
 	wg := &sync.WaitGroup{}
 	wg.Add(2)
 	go func() { defer wg.Done(); parser.consume(stdoutPipe) }()
@@ -189,8 +225,10 @@ func (r *Runner) Run(ctx context.Context, job *Job, hooks Hooks) (*Outcome, erro
 	waitErr := cmd.Wait()
 	wg.Wait()
 	parser.finish()
+	return waitErr
+}
 
-	// Classify process exit status.
+func classifyExternalExit(out *Outcome, waitErr error, ctx, runCtx context.Context) {
 	cancelRequested := runCtx.Err() != nil && ctx.Err() == nil
 	if cancelRequested {
 		out.CancelObserved = true
@@ -224,34 +262,26 @@ func (r *Runner) Run(ctx context.Context, job *Job, hooks Hooks) (*Outcome, erro
 			out.FailureName = "OSC_PROCESS_LOST"
 		}
 	}
-	if hooks.OnProgress != nil {
-		hooks.OnProgress(out.Phase, out.ProgressBps, out.RowsCopied)
+}
+
+func inspectExternalResidual(job *Job, out *Outcome, ctx context.Context) {
+	ictx, icancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	ghost, changelog, triggers, sock, ierr := job.Inspector.
+		Inspect(ictx, job.Database, job.Table)
+	icancel()
+	// Inspection failure (e.g. target DB unreachable) leaves residual state unknown;
+	// failing open as "clean" would mislead manual cleanup, so keep not_checked.
+	if ierr != nil {
+		out.ResidualState = ResidualNotChecked
+		return
 	}
-	// Residual inspection (checks socket/ghost tables even on success without copy side effects;
-	// nil Inspector yields not_checked, which is only permissible on exit code 0).
-	if job.Inspector != nil {
-		ictx, icancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-		ghost, changelog, triggers, sock, ierr := job.Inspector.
-			Inspect(ictx, job.Database, job.Table)
-		icancel()
-		// Inspection failure (e.g. target DB unreachable) leaves residual state unknown;
-		// failing open as "clean" would mislead manual cleanup, so keep not_checked.
-		if ierr != nil {
-			out.ResidualState = ResidualNotChecked
-			out.StdoutTail = parser.tail()
-			return out, nil
-		}
-		_, statErr := os.Stat(job.ServeSocket)
-		sock = sock || statErr == nil
-		switch {
-		case ghost || changelog || triggers || sock:
-			out.ResidualState = ResidualDetected
-		default:
-			out.ResidualState = ResidualNone
-		}
+	_, statErr := os.Stat(job.ServeSocket)
+	sock = sock || statErr == nil
+	if ghost || changelog || triggers || sock {
+		out.ResidualState = ResidualDetected
+	} else {
+		out.ResidualState = ResidualNone
 	}
-	out.StdoutTail = parser.tail()
-	return out, nil
 }
 
 // verifyBinaryHash verifies before spawn that the binary SHA-256 matches the pinned release manifest value.

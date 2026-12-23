@@ -16,13 +16,53 @@ func inspectMySQLTableRollbackMetadata(ctx context.Context, q sqlQueryer, schema
 		SchemaName: schemaName,
 		TableName:  tableName,
 	}
+	if err := queryMySQLServerVersion(ctx, q, meta); err != nil {
+		return nil, err
+	}
+	exists, err := queryMySQLTableBasics(ctx, q, schemaName, tableName, meta)
+	if err != nil {
+		return nil, err
+	}
+	if !exists {
+		return meta, nil
+	}
+	if err := loadMySQLRollbackColumns(ctx, q, schemaName, tableName, meta); err != nil {
+		return nil, err
+	}
+	idxMap, idxOrder, pkPos, err := loadMySQLRollbackIndexes(ctx, q, schemaName, tableName)
+	if err != nil {
+		return nil, err
+	}
+	colNullable := markMySQLPrimaryKeys(meta, pkPos)
+
+	qSchema, errS := quoteMySQLOpen(schemaName)
+	qTable, errT := quoteMySQLOpen(tableName)
+	buildMySQLRollbackIndexes(meta, idxOrder, idxMap, qSchema, qTable, errS == nil && errT == nil)
+	if len(meta.IdentityKeyColumns) == 0 {
+		meta.IdentityKeyColumns = firstMySQLUniqueNotNullColumns(idxOrder, idxMap, colNullable)
+	}
+	if err := loadMySQLRollbackConstraints(ctx, q, schemaName, tableName, meta, idxMap); err != nil {
+		return nil, err
+	}
+	loadMySQLTriggerCount(ctx, q, schemaName, tableName, meta)
+	loadMySQLIncomingForeignKeys(ctx, q, schemaName, tableName, meta)
+	if errS == nil && errT == nil {
+		loadMySQLCreateTableDDL(ctx, q, qSchema, qTable, meta)
+	}
+	return meta, nil
+}
+
+func queryMySQLServerVersion(ctx context.Context, q sqlQueryer, meta *TableRollbackMetadata) error {
 	var ver string
 	if err := q.QueryRowContext(ctx, `SELECT VERSION()`).Scan(&ver); err != nil {
-		return nil, err
+		return err
 	}
 	meta.ServerVersion = ver
 	meta.ServerVersionNum = parseMySQLVersionNum(ver)
+	return nil
+}
 
+func queryMySQLTableBasics(ctx context.Context, q sqlQueryer, schemaName, tableName string, meta *TableRollbackMetadata) (bool, error) {
 	var tableType string
 	var estRows sql.NullInt64
 	var createOpts sql.NullString
@@ -33,22 +73,24 @@ func inspectMySQLTableRollbackMetadata(ctx context.Context, q sqlQueryer, schema
 		Scan(&tableType, &estRows, &createOpts)
 	if errors.Is(err, sql.ErrNoRows) {
 		meta.Exists = false
-		return meta, nil
+		return false, nil
 	}
 	if err != nil {
-		return nil, err
+		return false, err
 	}
 	if !strings.EqualFold(tableType, "BASE TABLE") {
 		meta.Exists = false
-		return meta, nil
+		return false, nil
 	}
 	meta.Exists = true
 	meta.EstimatedRows = estRows.Int64
 	if strings.Contains(strings.ToLower(createOpts.String), "partitioned") {
 		meta.IsPartitioned = true
 	}
+	return true, nil
+}
 
-	// Column definitions
+func loadMySQLRollbackColumns(ctx context.Context, q sqlQueryer, schemaName, tableName string, meta *TableRollbackMetadata) error {
 	colRows, err := q.QueryContext(ctx, `
 		SELECT column_name, ordinal_position, data_type, column_type,
 		       is_nullable = 'YES', column_default, column_key, extra,
@@ -57,7 +99,7 @@ func inspectMySQLTableRollbackMetadata(ctx context.Context, q sqlQueryer, schema
 		WHERE table_schema = ? AND table_name = ?
 		ORDER BY ordinal_position`, schemaName, tableName)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer func() { _ = colRows.Close() }()
 	for colRows.Next() {
@@ -69,7 +111,7 @@ func inspectMySQLTableRollbackMetadata(ctx context.Context, q sqlQueryer, schema
 			&c.Nullable, &def, &colKey, &extra,
 			&c.GenerationExpr, &c.Comment,
 		); err != nil {
-			return nil, err
+			return err
 		}
 		if def.Valid {
 			val := def.String
@@ -84,25 +126,25 @@ func inspectMySQLTableRollbackMetadata(ctx context.Context, q sqlQueryer, schema
 		}
 		meta.Columns = append(meta.Columns, c)
 	}
-	if err := colRows.Err(); err != nil {
-		return nil, err
-	}
+	return colRows.Err()
+}
 
-	// Indexes and primary key
+type mysqlIndexAcc struct {
+	meta       RollbackIndexMeta
+	hasExprCol bool
+}
+
+func loadMySQLRollbackIndexes(ctx context.Context, q sqlQueryer, schemaName, tableName string) (map[string]*mysqlIndexAcc, []string, map[string]int, error) {
 	idxRows, err := q.QueryContext(ctx, `
 		SELECT index_name, non_unique, seq_in_index, column_name, index_type, expression
 		FROM information_schema.statistics
 		WHERE table_schema = ? AND table_name = ?
 		ORDER BY index_name, seq_in_index`, schemaName, tableName)
 	if err != nil {
-		return nil, err
+		return nil, nil, nil, err
 	}
 	defer func() { _ = idxRows.Close() }()
-	type idxAcc struct {
-		meta       RollbackIndexMeta
-		hasExprCol bool
-	}
-	idxMap := map[string]*idxAcc{}
+	idxMap := map[string]*mysqlIndexAcc{}
 	var idxOrder []string
 	pkPos := map[string]int{}
 	for idxRows.Next() {
@@ -110,11 +152,11 @@ func inspectMySQLTableRollbackMetadata(ctx context.Context, q sqlQueryer, schema
 		var nonUnique, seq int
 		var colName, expr sql.NullString
 		if err := idxRows.Scan(&idxName, &nonUnique, &seq, &colName, &indexType, &expr); err != nil {
-			return nil, err
+			return nil, nil, nil, err
 		}
 		acc, ok := idxMap[idxName]
 		if !ok {
-			acc = &idxAcc{
+			acc = &mysqlIndexAcc{
 				meta: RollbackIndexMeta{
 					Name:      idxName,
 					Unique:    nonUnique == 0,
@@ -135,9 +177,12 @@ func inspectMySQLTableRollbackMetadata(ctx context.Context, q sqlQueryer, schema
 		}
 	}
 	if err := idxRows.Err(); err != nil {
-		return nil, err
+		return nil, nil, nil, err
 	}
+	return idxMap, idxOrder, pkPos, nil
+}
 
+func markMySQLPrimaryKeys(meta *TableRollbackMetadata, pkPos map[string]int) map[string]bool {
 	colNullable := map[string]bool{}
 	for i := range meta.Columns {
 		colNullable[strings.ToLower(meta.Columns[i].Name)] = meta.Columns[i].Nullable
@@ -146,28 +191,14 @@ func inspectMySQLTableRollbackMetadata(ctx context.Context, q sqlQueryer, schema
 			meta.Columns[i].PKOrdinal = pos
 		}
 	}
+	return colNullable
+}
 
-	qSchema, errS := quoteMySQLOpen(schemaName)
-	qTable, errT := quoteMySQLOpen(tableName)
+func buildMySQLRollbackIndexes(meta *TableRollbackMetadata, idxOrder []string, idxMap map[string]*mysqlIndexAcc, qSchema, qTable string, quotingOK bool) {
 	for _, name := range idxOrder {
 		acc := idxMap[name]
-		if errS == nil && errT == nil && !acc.meta.Primary && len(acc.meta.Columns) > 0 && !acc.hasExprCol {
-			qIdx, errI := quoteMySQLOpen(acc.meta.Name)
-			if errI == nil {
-				quotedCols := make([]string, 0, len(acc.meta.Columns))
-				for _, col := range acc.meta.Columns {
-					if qc, errC := quoteMySQLOpen(col); errC == nil {
-						quotedCols = append(quotedCols, qc)
-					}
-				}
-				if len(quotedCols) == len(acc.meta.Columns) {
-					uniqueKw := ""
-					if acc.meta.Unique {
-						uniqueKw = "UNIQUE "
-					}
-					acc.meta.CreateDDL = fmt.Sprintf("CREATE %sINDEX %s ON %s.%s (%s)", uniqueKw, qIdx, qSchema, qTable, strings.Join(quotedCols, ", "))
-				}
-			}
+		if quotingOK && !acc.meta.Primary && len(acc.meta.Columns) > 0 && !acc.hasExprCol {
+			acc.meta.CreateDDL = buildMySQLIndexDDL(acc, qSchema, qTable)
 		}
 		meta.Indexes = append(meta.Indexes, acc.meta)
 		if acc.meta.Primary && !acc.hasExprCol && len(acc.meta.Columns) > 0 {
@@ -175,28 +206,53 @@ func inspectMySQLTableRollbackMetadata(ctx context.Context, q sqlQueryer, schema
 			meta.IdentityKeyColumns = append([]string(nil), acc.meta.Columns...)
 		}
 	}
-	if len(meta.IdentityKeyColumns) == 0 {
-		// If there is no PRIMARY KEY, find the first UNIQUE index whose columns are all NOT NULL to serve as the row identity key.
-		for _, name := range idxOrder {
-			acc := idxMap[name]
-			if !acc.meta.Unique || acc.hasExprCol || len(acc.meta.Columns) == 0 {
-				continue
-			}
-			allNotNull := true
-			for _, col := range acc.meta.Columns {
-				if colNullable[strings.ToLower(col)] {
-					allNotNull = false
-					break
-				}
-			}
-			if allNotNull {
-				meta.IdentityKeyColumns = append([]string(nil), acc.meta.Columns...)
-				break
-			}
+}
+
+func buildMySQLIndexDDL(acc *mysqlIndexAcc, qSchema, qTable string) string {
+	qIdx, errI := quoteMySQLOpen(acc.meta.Name)
+	if errI != nil {
+		return ""
+	}
+	quotedCols := make([]string, 0, len(acc.meta.Columns))
+	for _, col := range acc.meta.Columns {
+		if qc, errC := quoteMySQLOpen(col); errC == nil {
+			quotedCols = append(quotedCols, qc)
 		}
 	}
+	if len(quotedCols) != len(acc.meta.Columns) {
+		return ""
+	}
+	uniqueKw := ""
+	if acc.meta.Unique {
+		uniqueKw = "UNIQUE "
+	}
+	return fmt.Sprintf("CREATE %sINDEX %s ON %s.%s (%s)", uniqueKw, qIdx, qSchema, qTable, strings.Join(quotedCols, ", "))
+}
 
-	// Table-level constraints
+// firstMySQLUniqueNotNullColumns finds the first UNIQUE index whose columns are all NOT NULL to serve as the row identity key.
+func firstMySQLUniqueNotNullColumns(idxOrder []string, idxMap map[string]*mysqlIndexAcc, colNullable map[string]bool) []string {
+	for _, name := range idxOrder {
+		acc := idxMap[name]
+		if !acc.meta.Unique || acc.hasExprCol || len(acc.meta.Columns) == 0 {
+			continue
+		}
+		if allIndexColumnsNotNull(acc.meta.Columns, colNullable) {
+			return append([]string(nil), acc.meta.Columns...)
+		}
+	}
+	return nil
+}
+
+func allIndexColumnsNotNull(columns []string, colNullable map[string]bool) bool {
+	for _, col := range columns {
+		if colNullable[strings.ToLower(col)] {
+			return false
+		}
+	}
+	return true
+}
+
+func loadMySQLRollbackConstraints(ctx context.Context, q sqlQueryer, schemaName, tableName string, meta *TableRollbackMetadata, idxMap map[string]*mysqlIndexAcc) error {
 	conRows, err := q.QueryContext(ctx, `
 		SELECT tc.constraint_name, tc.constraint_type, ifnull(cc.check_clause, '')
 		FROM information_schema.table_constraints tc
@@ -206,30 +262,30 @@ func inspectMySQLTableRollbackMetadata(ctx context.Context, q sqlQueryer, schema
 		WHERE tc.table_schema = ? AND tc.table_name = ?
 		ORDER BY tc.constraint_name`, schemaName, tableName)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer func() { _ = conRows.Close() }()
 	for conRows.Next() {
 		var cm RollbackConstraintMeta
 		if err := conRows.Scan(&cm.Name, &cm.Type, &cm.Definition); err != nil {
-			return nil, err
+			return err
 		}
 		if idx, ok := idxMap[cm.Name]; ok {
 			cm.Columns = append([]string(nil), idx.meta.Columns...)
 		}
 		meta.Constraints = append(meta.Constraints, cm)
 	}
-	if err := conRows.Err(); err != nil {
-		return nil, err
-	}
+	return conRows.Err()
+}
 
-	// Trigger count
+func loadMySQLTriggerCount(ctx context.Context, q sqlQueryer, schemaName, tableName string, meta *TableRollbackMetadata) {
 	_ = q.QueryRowContext(ctx, `
 		SELECT COUNT(*) FROM information_schema.triggers
 		WHERE event_object_schema = ? AND event_object_table = ?`,
 		schemaName, tableName).Scan(&meta.TriggerCount)
+}
 
-	// Child-table foreign key cascade rules referencing this table
+func loadMySQLIncomingForeignKeys(ctx context.Context, q sqlQueryer, schemaName, tableName string, meta *TableRollbackMetadata) {
 	fkRows, err := q.QueryContext(ctx, `
 		SELECT kcu.table_schema, kcu.table_name, rc.constraint_name, rc.update_rule, rc.delete_rule
 		FROM information_schema.referential_constraints rc
@@ -239,44 +295,84 @@ func inspectMySQLTableRollbackMetadata(ctx context.Context, q sqlQueryer, schema
 		 AND kcu.ordinal_position = 1
 		WHERE rc.unique_constraint_schema = ? AND rc.referenced_table_name = ?`,
 		schemaName, tableName)
-	if err == nil {
-		defer func() { _ = fkRows.Close() }()
-		for fkRows.Next() {
-			var fk RollbackForeignKeyMeta
-			if err := fkRows.Scan(&fk.ChildSchema, &fk.ChildTable, &fk.ConstraintName, &fk.UpdateRule, &fk.DeleteRule); err == nil {
-				meta.IncomingForeignKeys = append(meta.IncomingForeignKeys, fk)
-			}
+	if err != nil {
+		return
+	}
+	defer func() { _ = fkRows.Close() }()
+	for fkRows.Next() {
+		var fk RollbackForeignKeyMeta
+		if err := fkRows.Scan(&fk.ChildSchema, &fk.ChildTable, &fk.ConstraintName, &fk.UpdateRule, &fk.DeleteRule); err == nil {
+			meta.IncomingForeignKeys = append(meta.IncomingForeignKeys, fk)
 		}
 	}
+}
 
-	// SHOW CREATE TABLE
-	if errS == nil && errT == nil {
-		var tbl, createSQL string
-		if err := q.QueryRowContext(ctx, fmt.Sprintf("SHOW CREATE TABLE %s.%s", qSchema, qTable)).Scan(&tbl, &createSQL); err == nil {
-			meta.CreateTableDDL = createSQL
-		}
+func loadMySQLCreateTableDDL(ctx context.Context, q sqlQueryer, qSchema, qTable string, meta *TableRollbackMetadata) {
+	var tbl, createSQL string
+	if err := q.QueryRowContext(ctx, fmt.Sprintf("SHOW CREATE TABLE %s.%s", qSchema, qTable)).Scan(&tbl, &createSQL); err == nil {
+		meta.CreateTableDDL = createSQL
 	}
-	return meta, nil
 }
 
 func inspectPostgresTableRollbackMetadata(ctx context.Context, q sqlQueryer, schemaName, tableName string, allowFallback bool) (*TableRollbackMetadata, error) {
-	if schemaName == "" && !allowFallback {
-		var curSchema sql.NullString
-		if err := q.QueryRowContext(ctx, `SELECT current_schema()`).Scan(&curSchema); err == nil && curSchema.Valid {
-			schemaName = curSchema.String
-		}
+	if !allowFallback {
+		schemaName = resolvePostgresSchemaName(ctx, q, schemaName)
 	}
 	meta := &TableRollbackMetadata{
 		Engine:     "postgresql",
 		SchemaName: schemaName,
 		TableName:  tableName,
 	}
-	if err := q.QueryRowContext(ctx,
-		`SELECT current_setting('server_version_num')::int, current_setting('server_version')`,
-	).Scan(&meta.ServerVersionNum, &meta.ServerVersion); err != nil {
+	if err := queryPostgresServerVersion(ctx, q, meta); err != nil {
 		return nil, err
 	}
+	relOID, exists, err := queryPostgresTableBasics(ctx, q, schemaName, tableName, allowFallback, meta)
+	if err != nil {
+		return nil, err
+	}
+	if !exists {
+		return meta, nil
+	}
+	colNullable, err := loadPostgresRollbackColumns(ctx, q, relOID, meta)
+	if err != nil {
+		return nil, err
+	}
+	idxMap, idxOrder, pkPos, err := loadPostgresRollbackIndexes(ctx, q, relOID)
+	if err != nil {
+		return nil, err
+	}
+	markPostgresPrimaryKeys(meta, pkPos)
+	buildPostgresRollbackIndexes(meta, idxOrder, idxMap)
+	if len(meta.IdentityKeyColumns) == 0 {
+		meta.IdentityKeyColumns = firstPostgresUniqueNotNullColumns(idxOrder, idxMap, colNullable)
+	}
+	if err := loadPostgresRollbackConstraints(ctx, q, relOID, meta); err != nil {
+		return nil, err
+	}
+	loadPostgresTriggerCount(ctx, q, relOID, meta)
+	loadPostgresIncomingForeignKeys(ctx, q, relOID, meta)
+	meta.CreateTableDDL = buildPostgresCreateTableDDL(meta)
+	return meta, nil
+}
 
+func resolvePostgresSchemaName(ctx context.Context, q sqlQueryer, schemaName string) string {
+	if schemaName != "" {
+		return schemaName
+	}
+	var curSchema sql.NullString
+	if err := q.QueryRowContext(ctx, `SELECT current_schema()`).Scan(&curSchema); err == nil && curSchema.Valid {
+		return curSchema.String
+	}
+	return schemaName
+}
+
+func queryPostgresServerVersion(ctx context.Context, q sqlQueryer, meta *TableRollbackMetadata) error {
+	return q.QueryRowContext(ctx,
+		`SELECT current_setting('server_version_num')::int, current_setting('server_version')`,
+	).Scan(&meta.ServerVersionNum, &meta.ServerVersion)
+}
+
+func queryPostgresTableBasics(ctx context.Context, q sqlQueryer, schemaName, tableName string, allowFallback bool, meta *TableRollbackMetadata) (uint32, bool, error) {
 	var relOID uint32
 	var relKind string
 	var relTuples float64
@@ -300,20 +396,22 @@ func inspectPostgresTableRollbackMetadata(ctx context.Context, q sqlQueryer, sch
 	}
 	if errors.Is(err, sql.ErrNoRows) {
 		meta.Exists = false
-		return meta, nil
+		return 0, false, nil
 	}
 	if err != nil {
-		return nil, err
+		return 0, false, err
 	}
 	if relKind != "r" && relKind != "p" {
 		meta.Exists = false
-		return meta, nil
+		return 0, false, nil
 	}
 	meta.Exists = true
 	meta.IsPartitioned = relKind == "p"
 	meta.EstimatedRows = int64(relTuples)
+	return relOID, true, nil
+}
 
-	// Column definitions
+func loadPostgresRollbackColumns(ctx context.Context, q sqlQueryer, relOID uint32, meta *TableRollbackMetadata) (map[string]bool, error) {
 	colRows, err := q.QueryContext(ctx, `
 		SELECT a.attname,
 		       a.attnum::int,
@@ -333,7 +431,6 @@ func inspectPostgresTableRollbackMetadata(ctx context.Context, q sqlQueryer, sch
 		return nil, err
 	}
 	defer func() { _ = colRows.Close() }()
-	attNumToName := map[int]string{}
 	colNullable := map[string]bool{}
 	for colRows.Next() {
 		var c RollbackColumnMeta
@@ -367,15 +464,21 @@ func inspectPostgresTableRollbackMetadata(ctx context.Context, q sqlQueryer, sch
 			c.IsAutoIncrement = true
 			c.IdentityGeneration = "BY DEFAULT"
 		}
-		attNumToName[c.Ordinal] = c.Name
 		colNullable[strings.ToLower(c.Name)] = c.Nullable
 		meta.Columns = append(meta.Columns, c)
 	}
 	if err := colRows.Err(); err != nil {
 		return nil, err
 	}
+	return colNullable, nil
+}
 
-	// Indexes and primary key
+type pgIndexAcc struct {
+	meta    RollbackIndexMeta
+	hasExpr bool
+}
+
+func loadPostgresRollbackIndexes(ctx context.Context, q sqlQueryer, relOID uint32) (map[string]*pgIndexAcc, []string, map[string]int, error) {
 	idxRows, err := q.QueryContext(ctx, `
 		SELECT ic.relname,
 		       i.indisunique,
@@ -391,14 +494,10 @@ func inspectPostgresTableRollbackMetadata(ctx context.Context, q sqlQueryer, sch
 		WHERE i.indrelid = $1 AND k.ord <= i.indnkeyatts
 		ORDER BY ic.relname, k.ord`, relOID)
 	if err != nil {
-		return nil, err
+		return nil, nil, nil, err
 	}
 	defer func() { _ = idxRows.Close() }()
-	type pgIdxAcc struct {
-		meta    RollbackIndexMeta
-		hasExpr bool
-	}
-	idxMap := map[string]*pgIdxAcc{}
+	idxMap := map[string]*pgIndexAcc{}
 	var idxOrder []string
 	pkPos := map[string]int{}
 	for idxRows.Next() {
@@ -406,11 +505,11 @@ func inspectPostgresTableRollbackMetadata(ctx context.Context, q sqlQueryer, sch
 		var isUnique, isPrimary, isExpr bool
 		var ord int
 		if err := idxRows.Scan(&idxName, &isUnique, &isPrimary, &colName, &ord, &isExpr, &indexDef); err != nil {
-			return nil, err
+			return nil, nil, nil, err
 		}
 		acc, ok := idxMap[idxName]
 		if !ok {
-			acc = &pgIdxAcc{
+			acc = &pgIndexAcc{
 				meta: RollbackIndexMeta{
 					Name:      idxName,
 					Unique:    isUnique,
@@ -431,14 +530,21 @@ func inspectPostgresTableRollbackMetadata(ctx context.Context, q sqlQueryer, sch
 		}
 	}
 	if err := idxRows.Err(); err != nil {
-		return nil, err
+		return nil, nil, nil, err
 	}
+	return idxMap, idxOrder, pkPos, nil
+}
+
+func markPostgresPrimaryKeys(meta *TableRollbackMetadata, pkPos map[string]int) {
 	for i := range meta.Columns {
 		if pos, ok := pkPos[meta.Columns[i].Name]; ok {
 			meta.Columns[i].IsPrimaryKey = true
 			meta.Columns[i].PKOrdinal = pos
 		}
 	}
+}
+
+func buildPostgresRollbackIndexes(meta *TableRollbackMetadata, idxOrder []string, idxMap map[string]*pgIndexAcc) {
 	for _, name := range idxOrder {
 		acc := idxMap[name]
 		meta.Indexes = append(meta.Indexes, acc.meta)
@@ -447,27 +553,22 @@ func inspectPostgresTableRollbackMetadata(ctx context.Context, q sqlQueryer, sch
 			meta.IdentityKeyColumns = append([]string(nil), acc.meta.Columns...)
 		}
 	}
-	if len(meta.IdentityKeyColumns) == 0 {
-		for _, name := range idxOrder {
-			acc := idxMap[name]
-			if !acc.meta.Unique || acc.hasExpr || len(acc.meta.Columns) == 0 {
-				continue
-			}
-			allNotNull := true
-			for _, col := range acc.meta.Columns {
-				if colNullable[strings.ToLower(col)] {
-					allNotNull = false
-					break
-				}
-			}
-			if allNotNull {
-				meta.IdentityKeyColumns = append([]string(nil), acc.meta.Columns...)
-				break
-			}
+}
+
+func firstPostgresUniqueNotNullColumns(idxOrder []string, idxMap map[string]*pgIndexAcc, colNullable map[string]bool) []string {
+	for _, name := range idxOrder {
+		acc := idxMap[name]
+		if !acc.meta.Unique || acc.hasExpr || len(acc.meta.Columns) == 0 {
+			continue
+		}
+		if allIndexColumnsNotNull(acc.meta.Columns, colNullable) {
+			return append([]string(nil), acc.meta.Columns...)
 		}
 	}
+	return nil
+}
 
-	// Table-level constraints
+func loadPostgresRollbackConstraints(ctx context.Context, q sqlQueryer, relOID uint32, meta *TableRollbackMetadata) error {
 	conRows, err := q.QueryContext(ctx, `
 		SELECT con.conname,
 		       con.contype::text,
@@ -476,60 +577,62 @@ func inspectPostgresTableRollbackMetadata(ctx context.Context, q sqlQueryer, sch
 		WHERE con.conrelid = $1 AND con.contype IN ('p', 'u', 'c', 'f')
 		ORDER BY con.conname`, relOID)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer func() { _ = conRows.Close() }()
 	for conRows.Next() {
 		var name, ctype, def string
 		if err := conRows.Scan(&name, &ctype, &def); err != nil {
-			return nil, err
-		}
-		mappedType := ctype
-		switch ctype {
-		case "p":
-			mappedType = "PRIMARY KEY"
-		case "u":
-			mappedType = "UNIQUE"
-		case "c":
-			mappedType = "CHECK"
-		case "f":
-			mappedType = "FOREIGN KEY"
+			return err
 		}
 		meta.Constraints = append(meta.Constraints, RollbackConstraintMeta{
 			Name:       name,
-			Type:       mappedType,
+			Type:       mapPostgresConstraintType(ctype),
 			Definition: def,
 		})
 	}
-	if err := conRows.Err(); err != nil {
-		return nil, err
-	}
+	return conRows.Err()
+}
 
-	// Non-internal trigger count
+func mapPostgresConstraintType(ctype string) string {
+	switch ctype {
+	case "p":
+		return "PRIMARY KEY"
+	case "u":
+		return "UNIQUE"
+	case "c":
+		return "CHECK"
+	case "f":
+		return "FOREIGN KEY"
+	default:
+		return ctype
+	}
+}
+
+func loadPostgresTriggerCount(ctx context.Context, q sqlQueryer, relOID uint32, meta *TableRollbackMetadata) {
 	_ = q.QueryRowContext(ctx, `
 		SELECT COUNT(*) FROM pg_catalog.pg_trigger
 		WHERE tgrelid = $1 AND NOT tgisinternal`, relOID).Scan(&meta.TriggerCount)
+}
 
-	// Child-table foreign key cascade rules referencing this table
+func loadPostgresIncomingForeignKeys(ctx context.Context, q sqlQueryer, relOID uint32, meta *TableRollbackMetadata) {
 	fkRows, err := q.QueryContext(ctx, `
 		SELECT cn.nspname, cc.relname, con.conname, con.confupdtype::text, con.confdeltype::text
 		FROM pg_catalog.pg_constraint con
 		JOIN pg_catalog.pg_class cc ON cc.oid = con.conrelid
 		JOIN pg_catalog.pg_namespace cn ON cn.oid = cc.relnamespace
 		WHERE con.confrelid = $1 AND con.contype = 'f'`, relOID)
-	if err == nil {
-		defer func() { _ = fkRows.Close() }()
-		for fkRows.Next() {
-			var fk RollbackForeignKeyMeta
-			var updCode, delCode string
-			if err := fkRows.Scan(&fk.ChildSchema, &fk.ChildTable, &fk.ConstraintName, &updCode, &delCode); err == nil {
-				fk.UpdateRule = mapPGFKAction(updCode)
-				fk.DeleteRule = mapPGFKAction(delCode)
-				meta.IncomingForeignKeys = append(meta.IncomingForeignKeys, fk)
-			}
+	if err != nil {
+		return
+	}
+	defer func() { _ = fkRows.Close() }()
+	for fkRows.Next() {
+		var fk RollbackForeignKeyMeta
+		var updCode, delCode string
+		if err := fkRows.Scan(&fk.ChildSchema, &fk.ChildTable, &fk.ConstraintName, &updCode, &delCode); err == nil {
+			fk.UpdateRule = mapPGFKAction(updCode)
+			fk.DeleteRule = mapPGFKAction(delCode)
+			meta.IncomingForeignKeys = append(meta.IncomingForeignKeys, fk)
 		}
 	}
-
-	meta.CreateTableDDL = buildPostgresCreateTableDDL(meta)
-	return meta, nil
 }

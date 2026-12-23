@@ -163,25 +163,12 @@ func TruncateOversizedSQLLiterals(sqlText string, maxChars int) (string, error) 
 	var out strings.Builder
 	out.Grow(len(sqlText))
 
-	i := 0
-	for i < n {
+	for i := 0; i < n; {
 		ch := runes[i]
 
 		// Preserve quoted identifiers without inspection.
 		if ch == '`' || ch == '"' {
-			quote := ch
-			j := i + 1
-			for j < n {
-				if runes[j] == quote {
-					if j+1 < n && runes[j+1] == quote {
-						j += 2
-						continue
-					}
-					j++
-					break
-				}
-				j++
-			}
+			j := scanQuotedIdentifier(runes, i)
 			out.WriteString(string(runes[i:j]))
 			i = j
 			continue
@@ -189,31 +176,13 @@ func TruncateOversizedSQLLiterals(sqlText string, maxChars int) (string, error) 
 
 		// Preserve SQL comments without altering single quotes inside comment prose.
 		if ch == '-' && i+1 < n && runes[i+1] == '-' {
-			j := i + 2
-			for j < n && runes[j] != '\n' {
-				j++
-			}
-			if j < n && runes[j] == '\n' {
-				j++
-			}
+			j := scanLineComment(runes, i)
 			out.WriteString(string(runes[i:j]))
 			i = j
 			continue
 		}
 		if ch == '/' && i+1 < n && runes[i+1] == '*' {
-			j := i + 2
-			closed := false
-			for j+1 < n {
-				if runes[j] == '*' && runes[j+1] == '/' {
-					j += 2
-					closed = true
-					break
-				}
-				j++
-			}
-			if !closed {
-				j = n
-			}
+			j := scanBlockComment(runes, i)
 			out.WriteString(string(runes[i:j]))
 			i = j
 			continue
@@ -225,44 +194,92 @@ func TruncateOversizedSQLLiterals(sqlText string, maxChars int) (string, error) 
 			continue
 		}
 
-		start := i
-		j := i + 1
-		closed := false
-		for j < n {
-			c := runes[j]
-			if c == '\\' && j+1 < n {
-				j += 2
-				continue
-			}
-			if c == '\'' {
-				if j+1 < n && runes[j+1] == '\'' {
-					j += 2
-					continue
-				}
-				closed = true
-				break
-			}
-			j++
-		}
+		end, closed := scanSingleQuotedLiteral(runes, i)
 		if !closed {
-			out.WriteString(string(runes[start:]))
+			out.WriteString(string(runes[i:]))
 			break
 		}
-
-		inner := runes[start+1 : j]
-		if len(inner) > maxChars {
-			out.WriteByte('\'')
-			out.WriteString(string(inner[:previewLen]))
-			out.WriteString("...<truncated:")
-			out.WriteString(strconv.Itoa(len(inner)))
-			out.WriteString("_chars>'")
-		} else {
-			out.WriteString(string(runes[start : j+1]))
-		}
-		i = j + 1
+		writeLiteralWithTruncation(&out, runes[i+1:end], maxChars, previewLen)
+		i = end + 1
 	}
 
 	return out.String(), nil
+}
+
+func scanQuotedIdentifier(runes []rune, i int) int {
+	quote := runes[i]
+	n := len(runes)
+	j := i + 1
+	for j < n {
+		if runes[j] == quote {
+			if j+1 < n && runes[j+1] == quote {
+				j += 2
+				continue
+			}
+			return j + 1
+		}
+		j++
+	}
+	return j
+}
+
+func scanLineComment(runes []rune, i int) int {
+	n := len(runes)
+	j := i + 2
+	for j < n && runes[j] != '\n' {
+		j++
+	}
+	if j < n && runes[j] == '\n' {
+		j++
+	}
+	return j
+}
+
+func scanBlockComment(runes []rune, i int) int {
+	n := len(runes)
+	j := i + 2
+	for j+1 < n {
+		if runes[j] == '*' && runes[j+1] == '/' {
+			return j + 2
+		}
+		j++
+	}
+	return n
+}
+
+// scanSingleQuotedLiteral returns the index of the closing quote and whether the literal is closed.
+func scanSingleQuotedLiteral(runes []rune, start int) (int, bool) {
+	n := len(runes)
+	j := start + 1
+	for j < n {
+		c := runes[j]
+		if c == '\\' && j+1 < n {
+			j += 2
+			continue
+		}
+		if c == '\'' {
+			if j+1 < n && runes[j+1] == '\'' {
+				j += 2
+				continue
+			}
+			return j, true
+		}
+		j++
+	}
+	return n, false
+}
+
+func writeLiteralWithTruncation(out *strings.Builder, inner []rune, maxChars, previewLen int) {
+	out.WriteByte('\'')
+	if len(inner) > maxChars {
+		out.WriteString(string(inner[:previewLen]))
+		out.WriteString("...<truncated:")
+		out.WriteString(strconv.Itoa(len(inner)))
+		out.WriteString("_chars>'")
+		return
+	}
+	out.WriteString(string(inner))
+	out.WriteByte('\'')
 }
 
 // TruncateSQL shortens oversized SQL literals using MaxInlineLiteralChars.

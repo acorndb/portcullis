@@ -179,104 +179,140 @@ func applyFile(cfg *Config, path string) error {
 
 // Validate checks enums, ranges, and mode-required fields, returning a configuration error containing all issues.
 func Validate(mode Mode, cfg Config) error {
-	e := &Error{}
-	add := func(format string, args ...any) {
-		e.Problems = append(e.Problems, fmt.Sprintf(format, args...))
+	v := &configValidator{e: &Error{}}
+	v.validateEnvironment(&cfg)
+	v.validateServer(&cfg.Server)
+	v.validateLogging(&cfg.Logging)
+	v.validateObservability(&cfg.Observability)
+	v.validateSession(&cfg)
+	v.validateProductionLoopbackBypass(&cfg)
+	v.validateOutbound(&cfg.Outbound)
+	v.validateKeyProvider(&cfg.KeyProvider)
+	validateMetadataMySQL(cfg, v.add)
+	if mode == ModeServe {
+		v.validateServeRequirements(mode, &cfg)
 	}
+	if len(v.e.Problems) == 0 {
+		return nil
+	}
+	return v.e
+}
 
+type configValidator struct {
+	e *Error
+}
+
+func (v *configValidator) add(format string, args ...any) {
+	v.e.Problems = append(v.e.Problems, fmt.Sprintf(format, args...))
+}
+
+func (v *configValidator) validateEnvironment(cfg *Config) {
 	switch cfg.Environment {
 	case "", "development", "production":
 	default:
-		add("environment must be development or production")
+		v.add("environment must be development or production")
 	}
-	if cfg.Server.ListenAddress == "" {
-		add("server.listen_address must not be empty")
+}
+
+func (v *configValidator) validateServer(s *ServerConfig) {
+	if s.ListenAddress == "" {
+		v.add("server.listen_address must not be empty")
 	}
-	if cfg.Server.ShutdownGraceSeconds <= 0 || cfg.Server.ShutdownGraceSeconds > 300 {
-		add("server.shutdown_grace_seconds must be in [1,300]")
+	if s.ShutdownGraceSeconds <= 0 || s.ShutdownGraceSeconds > 300 {
+		v.add("server.shutdown_grace_seconds must be in [1,300]")
 	}
 	for _, timeout := range []struct {
 		name  string
 		value int
 	}{
-		{"read_header_timeout_seconds", cfg.Server.ReadHeaderTimeoutSec},
-		{"read_timeout_seconds", cfg.Server.ReadTimeoutSeconds},
-		{"write_timeout_seconds", cfg.Server.WriteTimeoutSeconds},
-		{"idle_timeout_seconds", cfg.Server.IdleTimeoutSeconds},
+		{"read_header_timeout_seconds", s.ReadHeaderTimeoutSec},
+		{"read_timeout_seconds", s.ReadTimeoutSeconds},
+		{"write_timeout_seconds", s.WriteTimeoutSeconds},
+		{"idle_timeout_seconds", s.IdleTimeoutSeconds},
 	} {
 		if timeout.value <= 0 {
-			add("server.%s must be positive", timeout.name)
+			v.add("server.%s must be positive", timeout.name)
 		}
 	}
+}
 
-	switch cfg.Logging.Level {
+func (v *configValidator) validateLogging(l *LoggingConfig) {
+	switch l.Level {
 	case "debug", "info", "warn", "error":
 	default:
-		add("logging.level must be one of debug/info/warn/error")
+		v.add("logging.level must be one of debug/info/warn/error")
 	}
-	if cfg.Logging.Format != "json" {
-		add("logging.format must be json")
+	if l.Format != "json" {
+		v.add("logging.format must be json")
 	}
-	if cfg.Observability.ServiceName == "" {
-		add("observability.service_name must not be empty")
-	}
+}
 
+func (v *configValidator) validateObservability(o *ObservabilityConfig) {
+	if o.ServiceName == "" {
+		v.add("observability.service_name must not be empty")
+	}
+}
+
+func (v *configValidator) validateSession(cfg *Config) {
 	if cfg.Session.CookieName == "" {
-		add("session.cookie_name must not be empty")
+		v.add("session.cookie_name must not be empty")
 	}
 	if cfg.Environment == "production" && !cfg.Session.Secure {
-		add("session.secure must be true when environment is production")
+		v.add("session.secure must be true when environment is production")
 	}
-	// SEC-0009: addrguard development bypass (PORTCULLIS_ALLOW_LOOPBACK_TARGETS) must be disabled in
-	// production — a truthy value in the process environment makes the configuration invalid (fail-closed).
-	// Truthiness matches internal/addrguard semantics (1|true, case- and whitespace-insensitive);
-	// development/undeclared environments are unrestricted (local dev and f12 stack target DBs run on loopback).
-	if cfg.Environment == "production" {
-		if bypass := strings.ToLower(strings.TrimSpace(os.Getenv(addrguard.LoopbackBypassEnv))); bypass == "1" || bypass == "true" {
-			add("environment production must not enable %s (addrguard loopback bypass is development-only)", addrguard.LoopbackBypassEnv)
-		}
-	}
-	if rawProxy := strings.TrimSpace(cfg.Outbound.ReleaseFeedProxy); rawProxy != "" {
-		u, perr := url.Parse(rawProxy)
-		scheme := ""
-		if u != nil {
-			scheme = strings.ToLower(u.Scheme)
-		}
-		if perr != nil || (scheme != "http" && scheme != "https") || u.Hostname() == "" {
-			add("outbound.release_feed_proxy must be an http or https URL with a non-empty host")
-		} else {
-			if portStr := u.Port(); portStr != "" {
-				if port, convErr := strconv.Atoi(portStr); convErr != nil || port < 1 || port > 65535 {
-					add("outbound.release_feed_proxy port out of range")
-				}
-			}
-			if verr := addrguard.ValidateHostFormFor(addrguard.PurposeReleaseFeed, u.Hostname()); verr != nil {
-				add("outbound.release_feed_proxy host forbidden: %v", verr)
-			}
-		}
-	}
+}
 
-	switch cfg.KeyProvider.Kind {
+// validateProductionLoopbackBypass enforces SEC-0009: the addrguard development bypass
+// (PORTCULLIS_ALLOW_LOOPBACK_TARGETS) must be disabled in production. Truthiness matches
+// internal/addrguard semantics (1|true, case- and whitespace-insensitive).
+func (v *configValidator) validateProductionLoopbackBypass(cfg *Config) {
+	if cfg.Environment != "production" {
+		return
+	}
+	if bypass := strings.ToLower(strings.TrimSpace(os.Getenv(addrguard.LoopbackBypassEnv))); bypass == "1" || bypass == "true" {
+		v.add("environment production must not enable %s (addrguard loopback bypass is development-only)", addrguard.LoopbackBypassEnv)
+	}
+}
+
+func (v *configValidator) validateOutbound(o *OutboundConfig) {
+	rawProxy := strings.TrimSpace(o.ReleaseFeedProxy)
+	if rawProxy == "" {
+		return
+	}
+	u, perr := url.Parse(rawProxy)
+	scheme := ""
+	if u != nil {
+		scheme = strings.ToLower(u.Scheme)
+	}
+	if perr != nil || (scheme != "http" && scheme != "https") || u.Hostname() == "" {
+		v.add("outbound.release_feed_proxy must be an http or https URL with a non-empty host")
+		return
+	}
+	if portStr := u.Port(); portStr != "" {
+		if port, convErr := strconv.Atoi(portStr); convErr != nil || port < 1 || port > 65535 {
+			v.add("outbound.release_feed_proxy port out of range")
+		}
+	}
+	if verr := addrguard.ValidateHostFormFor(addrguard.PurposeReleaseFeed, u.Hostname()); verr != nil {
+		v.add("outbound.release_feed_proxy host forbidden: %v", verr)
+	}
+}
+
+func (v *configValidator) validateKeyProvider(k *KeyProviderConfig) {
+	switch k.Kind {
 	case "file":
 	default:
-		add("key_provider.kind must be file")
+		v.add("key_provider.kind must be file")
 	}
+}
 
-	validateMetadataMySQL(cfg, add)
-
-	if mode == ModeServe {
-		if strings.TrimSpace(cfg.MetadataMySQL.DSN) == "" {
-			add("metadata_mysql.dsn is required (PORTCULLIS_META_MYSQL_DSN)")
-		}
-		if cfg.KeyProvider.Kind == "file" && cfg.KeyProvider.Path == "" {
-			add("%s mode requires key_provider.path", mode)
-		}
+func (v *configValidator) validateServeRequirements(mode Mode, cfg *Config) {
+	if strings.TrimSpace(cfg.MetadataMySQL.DSN) == "" {
+		v.add("metadata_mysql.dsn is required (PORTCULLIS_META_MYSQL_DSN)")
 	}
-
-	if len(e.Problems) == 0 {
-		return nil
+	if cfg.KeyProvider.Kind == "file" && cfg.KeyProvider.Path == "" {
+		v.add("%s mode requires key_provider.path", mode)
 	}
-	return e
 }
 
 // ShutdownGrace returns the graceful shutdown wait window.

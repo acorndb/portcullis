@@ -265,57 +265,58 @@ func (w *Worker) runLoop(ctx context.Context, step func(context.Context) error) 
 		switch {
 		case errors.Is(err, ErrNoTask):
 			errBackoff = time.Second
-			timer := time.NewTimer(idleWait)
-			select {
-			case <-ctx.Done():
-				if !timer.Stop() {
-					select {
-					case <-timer.C:
-					default:
-					}
-				}
+			woken, canceled := w.waitOrWake(ctx, idleWait)
+			if canceled {
 				return
-			case <-w.wakeCh:
-				if !timer.Stop() {
-					select {
-					case <-timer.C:
-					default:
-					}
-				}
+			}
+			if woken {
 				idleWait = basePoll
-			case <-timer.C:
+			} else {
 				idleWait = nextIdleInterval(idleWait, maxIdle)
 			}
 		case err != nil:
-			timer := time.NewTimer(errBackoff)
-			select {
-			case <-ctx.Done():
-				if !timer.Stop() {
-					select {
-					case <-timer.C:
-					default:
-					}
-				}
+			woken, canceled := w.waitOrWake(ctx, errBackoff)
+			if canceled {
 				return
-			case <-w.wakeCh:
-				if !timer.Stop() {
-					select {
-					case <-timer.C:
-					default:
-					}
-				}
+			}
+			if woken {
 				idleWait = basePoll
-			case <-timer.C:
 			}
-			if errBackoff < 30*time.Second {
-				errBackoff *= 2
-				if errBackoff > 30*time.Second {
-					errBackoff = 30 * time.Second
-				}
-			}
+			errBackoff = nextErrorBackoff(errBackoff)
 		default:
 			errBackoff = time.Second
 			idleWait = basePoll
 		}
 	}
+}
+
+// waitOrWake waits for the timer, a wakeup signal, or context cancellation.
+func (w *Worker) waitOrWake(ctx context.Context, d time.Duration) (woken, canceled bool) {
+	timer := time.NewTimer(d)
+	defer func() {
+		if !timer.Stop() {
+			select {
+			case <-timer.C:
+			default:
+			}
+		}
+	}()
+	select {
+	case <-ctx.Done():
+		return false, true
+	case <-w.wakeCh:
+		return true, false
+	case <-timer.C:
+		return false, false
+	}
+}
+
+func nextErrorBackoff(cur time.Duration) time.Duration {
+	if cur < 30*time.Second {
+		cur *= 2
+		if cur > 30*time.Second {
+			cur = 30 * time.Second
+		}
+	}
+	return cur
 }

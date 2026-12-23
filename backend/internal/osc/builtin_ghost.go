@@ -221,27 +221,8 @@ func (h *inProcessHooks) OnStartReplication() error { return nil }
 // runInProcessGhOst executes gh-ost directly in-process via Go function calls on base.MigrationContext
 // and logic.Migrator without spawning an OS subprocess, piping stdin, or regex-scraping stdout.
 func (r *Runner) runInProcessGhOst(ctx context.Context, job *Job, hooks Hooks) (*Outcome, error) {
-	if job.Tool == ToolPtOsc {
-		return nil, fmt.Errorf("osc: pt-osc is not supported")
-	}
-	if len(job.BinarySHA256) == 64 && job.BinarySHA256 != BuiltinInProcessGhOstSHA256 {
-		return nil, fmt.Errorf("osc: binary hash mismatch")
-	}
-	if err := os.MkdirAll(job.Dir, 0o700); err != nil {
-		return nil, fmt.Errorf("osc: attempt dir: %w", err)
-	}
-
-	password := job.Password
-	job.Password = ""
-
-	migrationContext := base.NewMigrationContext()
-	migrationContext.Log.SetLevel(log.ERROR)
-
-	if err := applyJobToMigrationContext(migrationContext, job, password); err != nil {
-		return nil, fmt.Errorf("osc: invalid in-process gh-ost config: %w", err)
-	}
-	password = ""
-	if err := validateInProcessGhOstDestinations(migrationContext); err != nil {
+	migrationContext, err := prepareInProcessGhOst(job)
+	if err != nil {
 		return nil, err
 	}
 
@@ -257,14 +238,8 @@ func (r *Runner) runInProcessGhOst(ctx context.Context, job *Job, hooks Hooks) (
 
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	r.mu.Lock()
-	r.running[job.Dir] = cancel
-	r.mu.Unlock()
-	defer func() {
-		r.mu.Lock()
-		delete(r.running, job.Dir)
-		r.mu.Unlock()
-	}()
+	untrack := r.trackRunning(job.Dir, cancel)
+	defer untrack()
 
 	out := &Outcome{
 		Phase:         PhasePreflight,
@@ -275,6 +250,52 @@ func (r *Runner) runInProcessGhOst(ctx context.Context, job *Job, hooks Hooks) (
 	ipHooks := newInProcessHooks(migrationContext, out, hooks)
 	migrationContext.Hooks = ipHooks
 
+	stopMonitors := startInProcessMonitors(runCtx, migrationContext, ipHooks)
+	migrator := logic.NewMigrator(migrationContext, BuiltinGhOstVersion)
+	migrateErr := migrator.Migrate()
+	stopMonitors()
+
+	finalPhase, finalBps, finalRows := finishInProcessOutcome(ipHooks, migrationContext, out, migrateErr, ctx, runCtx)
+	if hooks.OnProgress != nil {
+		hooks.OnProgress(finalPhase, finalBps, finalRows)
+	}
+	if migrationContext.ServeSocketFile != "" {
+		_ = os.Remove(migrationContext.ServeSocketFile)
+	}
+	if job.Inspector != nil {
+		inspectInProcessResidual(job, migrationContext, out, ctx)
+	}
+	out.StdoutTail = ipHooks.tail()
+	return out, nil
+}
+
+// prepareInProcessGhOst validates run prerequisites and builds the configured MigrationContext.
+func prepareInProcessGhOst(job *Job) (*base.MigrationContext, error) {
+	if job.Tool == ToolPtOsc {
+		return nil, fmt.Errorf("osc: pt-osc is not supported")
+	}
+	if len(job.BinarySHA256) == 64 && job.BinarySHA256 != BuiltinInProcessGhOstSHA256 {
+		return nil, fmt.Errorf("osc: binary hash mismatch")
+	}
+	if err := os.MkdirAll(job.Dir, 0o700); err != nil {
+		return nil, fmt.Errorf("osc: attempt dir: %w", err)
+	}
+	password := job.Password
+	job.Password = ""
+
+	migrationContext := base.NewMigrationContext()
+	migrationContext.Log.SetLevel(log.ERROR)
+	if err := applyJobToMigrationContext(migrationContext, job, password); err != nil {
+		return nil, fmt.Errorf("osc: invalid in-process gh-ost config: %w", err)
+	}
+	if err := validateInProcessGhOstDestinations(migrationContext); err != nil {
+		return nil, err
+	}
+	return migrationContext, nil
+}
+
+// startInProcessMonitors launches cancellation propagation and progress sampling; the returned stop func waits.
+func startInProcessMonitors(runCtx context.Context, migrationContext *base.MigrationContext, ipHooks *inProcessHooks) func() {
 	doneCh := make(chan struct{})
 	var monitorWG sync.WaitGroup
 	monitorWG.Add(2)
@@ -308,17 +329,20 @@ func (r *Runner) runInProcessGhOst(ctx context.Context, job *Job, hooks Hooks) (
 		}
 	}()
 
-	migrator := logic.NewMigrator(migrationContext, BuiltinGhOstVersion)
-	migrateErr := migrator.Migrate()
-	close(doneCh)
-	monitorWG.Wait()
+	return func() {
+		close(doneCh)
+		monitorWG.Wait()
+	}
+}
 
+func finishInProcessOutcome(ipHooks *inProcessHooks, migrationContext *base.MigrationContext, out *Outcome, migrateErr error, ctx, runCtx context.Context) (string, int, int64) {
 	cancelRequested := runCtx.Err() != nil && ctx.Err() == nil
 	if cancelRequested {
 		out.CancelObserved = true
 	}
 
 	ipHooks.mu.Lock()
+	defer ipHooks.mu.Unlock()
 	if migrateErr != nil {
 		ipHooks.appendTailLocked(migrateErr.Error())
 	}
@@ -344,141 +368,153 @@ func (r *Runner) runInProcessGhOst(ctx context.Context, job *Job, hooks Hooks) (
 		}
 		out.FailureName = "OSC_EXIT_NONZERO"
 	}
-	finalPhase := out.Phase
-	finalBps := out.ProgressBps
-	finalRows := out.RowsCopied
-	ipHooks.mu.Unlock()
+	return out.Phase, out.ProgressBps, out.RowsCopied
+}
 
-	if hooks.OnProgress != nil {
-		hooks.OnProgress(finalPhase, finalBps, finalRows)
+func inspectInProcessResidual(job *Job, migrationContext *base.MigrationContext, out *Outcome, ctx context.Context) {
+	ictx, icancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	ghost, changelog, triggers, sock, ierr := job.Inspector.Inspect(ictx, job.Database, job.Table)
+	icancel()
+	if ierr != nil {
+		out.ResidualState = ResidualNotChecked
+		return
 	}
+	sockPath := job.ServeSocket
+	if sockPath == "" {
+		sockPath = migrationContext.ServeSocketFile
+	}
+	if sockPath != "" {
+		_, statErr := os.Stat(sockPath)
+		sock = sock || statErr == nil
+	}
+	if ghost || changelog || triggers || sock {
+		out.ResidualState = ResidualDetected
+	} else {
+		out.ResidualState = ResidualNone
+	}
+}
 
-	if migrationContext.ServeSocketFile != "" {
-		_ = os.Remove(migrationContext.ServeSocketFile)
-	}
-
-	if job.Inspector != nil {
-		ictx, icancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-		ghost, changelog, triggers, sock, ierr := job.Inspector.Inspect(ictx, job.Database, job.Table)
-		icancel()
-		if ierr != nil {
-			out.ResidualState = ResidualNotChecked
-			out.StdoutTail = ipHooks.tail()
-			return out, nil
-		}
-		sockPath := job.ServeSocket
-		if sockPath == "" {
-			sockPath = migrationContext.ServeSocketFile
-		}
-		if sockPath != "" {
-			_, statErr := os.Stat(sockPath)
-			sock = sock || statErr == nil
-		}
-		if ghost || changelog || triggers || sock {
-			out.ResidualState = ResidualDetected
-		} else {
-			out.ResidualState = ResidualNone
-		}
-	}
-	out.StdoutTail = ipHooks.tail()
-	return out, nil
+type inProcessGhOstFlags struct {
+	askPass                       bool
+	executeFlag                   bool
+	exactRowCount                 bool
+	concurrentRowCount            bool
+	okToDropTable                 bool
+	timestampOldTable             bool
+	cutOverExponentialBackoff     bool
+	attemptInstantDDL             bool
+	cutOver                       string
+	panicFlagFile                 string
+	postponeCutOverFlagFile       string
+	serveSocketFile               string
+	serveTCPPort                  int64
+	heartbeatIntervalMillis       int64
+	chunkSize                     int64
+	dmlBatchSize                  int64
+	maxLagMillis                  int64
+	defaultRetries                int64
+	niceRatio                     float64
+	cutOverLockTimeout            int64
+	exponentialBackoffMaxInterval int64
+	criticalLoadIntervalMillis    int64
+	criticalLoadHibernateSeconds  int64
+	maxLoad                       string
+	criticalLoad                  string
 }
 
 // applyJobToMigrationContext populates base.MigrationContext directly from Job fields and parsed flags.
 func applyJobToMigrationContext(migrationContext *base.MigrationContext, job *Job, password string) error {
 	fs := flag.NewFlagSet("gh-ost-inprocess", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
+	var flags inProcessGhOstFlags
+	registerInProcessGhOstFlags(fs, migrationContext, job, &flags)
+	if err := parseInProcessGhOstArgs(fs, job); err != nil {
+		return err
+	}
+	applyInProcessGhOstIdentity(migrationContext, job, &flags, password)
+	if err := configureInProcessGhOstSocket(migrationContext); err != nil {
+		return err
+	}
+	parser := sql.NewParserFromAlterStatement(migrationContext.AlterStatement)
+	migrationContext.AlterStatementOptions = parser.GetAlterStatementOptions()
+	configureInProcessGhOstContext(migrationContext, &flags)
+	if err := applyInProcessGhOstTuning(migrationContext, &flags); err != nil {
+		return err
+	}
+	migrationContext.ApplyCredentials()
+	migrationContext.SetConnectionCharset("utf8mb4,utf8,latin1")
+	return migrationContext.SetConnectionConfig("innodb")
+}
 
-	fs.StringVar(&migrationContext.InspectorConnectionConfig.Key.Hostname, "host", "127.0.0.1", "")
-	fs.IntVar(&migrationContext.InspectorConnectionConfig.Key.Port, "port", 3306, "")
-	fs.StringVar(&migrationContext.CliUser, "user", "", "")
-	fs.StringVar(&migrationContext.DatabaseName, "database", job.Database, "")
-	fs.StringVar(&migrationContext.OriginalTableName, "table", job.Table, "")
-	fs.StringVar(&migrationContext.AlterStatement, "alter", "", "")
+func registerInProcessGhOstFlags(fs *flag.FlagSet, mctx *base.MigrationContext, job *Job, f *inProcessGhOstFlags) {
+	fs.StringVar(&mctx.InspectorConnectionConfig.Key.Hostname, "host", "127.0.0.1", "")
+	fs.IntVar(&mctx.InspectorConnectionConfig.Key.Port, "port", 3306, "")
+	fs.StringVar(&mctx.CliUser, "user", "", "")
+	fs.StringVar(&mctx.DatabaseName, "database", job.Database, "")
+	fs.StringVar(&mctx.OriginalTableName, "table", job.Table, "")
+	fs.StringVar(&mctx.AlterStatement, "alter", "", "")
+	fs.BoolVar(&f.askPass, "ask-pass", false, "")
+	fs.BoolVar(&f.executeFlag, "execute", true, "")
+	fs.BoolVar(&mctx.AssumeRBR, "assume-rbr", true, "")
+	fs.BoolVar(&f.exactRowCount, "exact-rowcount", true, "")
+	fs.BoolVar(&f.concurrentRowCount, "concurrent-rowcount", false, "")
+	fs.BoolVar(&f.okToDropTable, "ok-to-drop-table", true, "")
+	fs.BoolVar(&f.timestampOldTable, "timestamp-old-table", false, "")
+	fs.BoolVar(&f.cutOverExponentialBackoff, "cut-over-exponential-backoff", false, "")
+	fs.BoolVar(&f.attemptInstantDDL, "attempt-instant-ddl", false, "")
+	fs.StringVar(&f.cutOver, "cut-over", "atomic", "")
+	fs.StringVar(&f.panicFlagFile, "panic-flag-file", "", "")
+	fs.StringVar(&f.postponeCutOverFlagFile, "postpone-cut-over-flag-file", "", "")
+	fs.StringVar(&f.serveSocketFile, "serve-socket-file", "", "")
+	fs.Int64Var(&f.serveTCPPort, "serve-tcp-port", 0, "")
+	fs.Int64Var(&f.heartbeatIntervalMillis, "heartbeat-interval-millis", 100, "")
+	fs.Int64Var(&f.chunkSize, "chunk-size", 1000, "")
+	fs.Int64Var(&f.dmlBatchSize, "dml-batch-size", 10, "")
+	fs.Int64Var(&f.maxLagMillis, "max-lag-millis", 1500, "")
+	fs.Int64Var(&f.defaultRetries, "default-retries", 60, "")
+	fs.Float64Var(&f.niceRatio, "nice-ratio", 0, "")
+	fs.Int64Var(&f.cutOverLockTimeout, "cut-over-lock-timeout-seconds", 3, "")
+	fs.Int64Var(&f.exponentialBackoffMaxInterval, "exponential-backoff-max-interval", 64, "")
+	fs.Int64Var(&f.criticalLoadIntervalMillis, "critical-load-interval-millis", 0, "")
+	fs.Int64Var(&f.criticalLoadHibernateSeconds, "critical-load-hibernate-seconds", 0, "")
+	fs.StringVar(&f.maxLoad, "max-load", "", "")
+	fs.StringVar(&f.criticalLoad, "critical-load", "", "")
+}
 
-	var askPass bool
-	var executeFlag bool
-	var exactRowCount bool
-	var concurrentRowCount bool
-	var okToDropTable bool
-	var timestampOldTable bool
-	var cutOverExponentialBackoff bool
-	var attemptInstantDDL bool
-	var cutOver string
-	var panicFlagFile string
-	var postponeCutOverFlagFile string
-	var serveSocketFile string
-	var serveTCPPort int64
-	var heartbeatIntervalMillis int64
-	var chunkSize int64
-	var dmlBatchSize int64
-	var maxLagMillis int64
-	var defaultRetries int64
-	var niceRatio float64
-	var cutOverLockTimeout int64
-	var exponentialBackoffMaxInterval int64
-	var criticalLoadIntervalMillis int64
-	var criticalLoadHibernateSeconds int64
-	var maxLoad string
-	var criticalLoad string
-
-	fs.BoolVar(&askPass, "ask-pass", false, "")
-	fs.BoolVar(&executeFlag, "execute", true, "")
-	fs.BoolVar(&migrationContext.AssumeRBR, "assume-rbr", true, "")
-	fs.BoolVar(&exactRowCount, "exact-rowcount", true, "")
-	fs.BoolVar(&concurrentRowCount, "concurrent-rowcount", false, "")
-	fs.BoolVar(&okToDropTable, "ok-to-drop-table", true, "")
-	fs.BoolVar(&timestampOldTable, "timestamp-old-table", false, "")
-	fs.BoolVar(&cutOverExponentialBackoff, "cut-over-exponential-backoff", false, "")
-	fs.BoolVar(&attemptInstantDDL, "attempt-instant-ddl", false, "")
-	fs.StringVar(&cutOver, "cut-over", "atomic", "")
-	fs.StringVar(&panicFlagFile, "panic-flag-file", "", "")
-	fs.StringVar(&postponeCutOverFlagFile, "postpone-cut-over-flag-file", "", "")
-	fs.StringVar(&serveSocketFile, "serve-socket-file", "", "")
-	fs.Int64Var(&serveTCPPort, "serve-tcp-port", 0, "")
-	fs.Int64Var(&heartbeatIntervalMillis, "heartbeat-interval-millis", 100, "")
-	fs.Int64Var(&chunkSize, "chunk-size", 1000, "")
-	fs.Int64Var(&dmlBatchSize, "dml-batch-size", 10, "")
-	fs.Int64Var(&maxLagMillis, "max-lag-millis", 1500, "")
-	fs.Int64Var(&defaultRetries, "default-retries", 60, "")
-	fs.Float64Var(&niceRatio, "nice-ratio", 0, "")
-	fs.Int64Var(&cutOverLockTimeout, "cut-over-lock-timeout-seconds", 3, "")
-	fs.Int64Var(&exponentialBackoffMaxInterval, "exponential-backoff-max-interval", 64, "")
-	fs.Int64Var(&criticalLoadIntervalMillis, "critical-load-interval-millis", 0, "")
-	fs.Int64Var(&criticalLoadHibernateSeconds, "critical-load-hibernate-seconds", 0, "")
-	fs.StringVar(&maxLoad, "max-load", "", "")
-	fs.StringVar(&criticalLoad, "critical-load", "", "")
-
+func parseInProcessGhOstArgs(fs *flag.FlagSet, job *Job) error {
 	args := job.Argv
 	if len(args) > 0 && args[0] == "gh-ost" {
 		args = args[1:]
 	}
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
+	return fs.Parse(args)
+}
 
-	if migrationContext.DatabaseName == "" {
-		migrationContext.DatabaseName = job.Database
+func applyInProcessGhOstIdentity(mctx *base.MigrationContext, job *Job, f *inProcessGhOstFlags, password string) {
+	if mctx.DatabaseName == "" {
+		mctx.DatabaseName = job.Database
 	}
-	if migrationContext.OriginalTableName == "" {
-		migrationContext.OriginalTableName = job.Table
+	if mctx.OriginalTableName == "" {
+		mctx.OriginalTableName = job.Table
 	}
 	if strings.TrimSpace(job.PinnedHost) != "" {
-		migrationContext.InspectorConnectionConfig.Key.Hostname = strings.TrimSpace(job.PinnedHost)
+		mctx.InspectorConnectionConfig.Key.Hostname = strings.TrimSpace(job.PinnedHost)
 	}
 	if strings.TrimSpace(job.AssumeMasterHostname) != "" {
-		migrationContext.AssumeMasterHostname = strings.TrimSpace(job.AssumeMasterHostname)
+		mctx.AssumeMasterHostname = strings.TrimSpace(job.AssumeMasterHostname)
 	}
-	migrationContext.CliPassword = password
+	mctx.CliPassword = password
+	if f.postponeCutOverFlagFile != "" && base.FileExists(f.postponeCutOverFlagFile) {
+		mctx.PostponeCutOverFlagFile = f.postponeCutOverFlagFile
+	}
+	if f.panicFlagFile != "" {
+		mctx.PanicFlagFile = f.panicFlagFile
+	}
+}
 
-	if postponeCutOverFlagFile != "" && base.FileExists(postponeCutOverFlagFile) {
-		migrationContext.PostponeCutOverFlagFile = postponeCutOverFlagFile
-	}
-	if panicFlagFile != "" {
-		migrationContext.PanicFlagFile = panicFlagFile
-	}
-	// Keep Unix domain socket path short (< 104 bytes on darwin/macOS) inside a 0700 owner-only directory.
-	shortUUID := strings.ReplaceAll(migrationContext.Uuid, "-", "")
+// configureInProcessGhOstSocket keeps the Unix domain socket path short (< 104 bytes on darwin/macOS)
+// inside a 0700 owner-only directory.
+func configureInProcessGhOstSocket(mctx *base.MigrationContext) error {
+	shortUUID := strings.ReplaceAll(mctx.Uuid, "-", "")
 	if len(shortUUID) > 12 {
 		shortUUID = shortUUID[:12]
 	}
@@ -487,69 +523,70 @@ func applyJobToMigrationContext(migrationContext *base.MigrationContext, job *Jo
 		return fmt.Errorf("create osc socket dir: %w", err)
 	}
 	_ = os.Chmod(sockDir, 0o700)
-	migrationContext.ServeSocketFile = filepath.Join(sockDir, fmt.Sprintf("gh-%s.sock", shortUUID))
-	migrationContext.DropServeSocket = true
+	mctx.ServeSocketFile = filepath.Join(sockDir, fmt.Sprintf("gh-%s.sock", shortUUID))
+	mctx.DropServeSocket = true
+	return nil
+}
 
-	parser := sql.NewParserFromAlterStatement(migrationContext.AlterStatement)
-	migrationContext.AlterStatementOptions = parser.GetAlterStatementOptions()
-
+func configureInProcessGhOstContext(mctx *base.MigrationContext, f *inProcessGhOstFlags) {
 	seq := atomic.AddUint32(&inProcessReplicaServerSeq, 1)
 	replicaServerID := uint((uint32(os.Getpid())%800000)+100000) + uint(seq%90000)
 
-	migrationContext.Noop = false
-	migrationContext.CutOverType = base.CutOverAtomic
-	migrationContext.AllowedRunningOnMaster = true
-	migrationContext.AllowedMasterMaster = true
-	migrationContext.OkToDropTable = okToDropTable
-	migrationContext.TimestampOldTable = timestampOldTable
-	migrationContext.CutOverExponentialBackoff = cutOverExponentialBackoff
-	migrationContext.AttemptInstantDDL = attemptInstantDDL
-	migrationContext.CriticalLoadIntervalMilliseconds = criticalLoadIntervalMillis
-	migrationContext.CriticalLoadHibernateSeconds = criticalLoadHibernateSeconds
-	migrationContext.InitiallyDropGhostTable = true
-	migrationContext.InitiallyDropOldTable = true
-	migrationContext.SkipMetadataLockCheck = true
-	migrationContext.SkipPortValidation = true
-	migrationContext.ApproveRenamedColumns = true
-	migrationContext.NullableUniqueKeyAllowed = true
-	migrationContext.AllowZeroInDate = true
-	migrationContext.CountTableRows = exactRowCount
-	migrationContext.ConcurrentCountTableRows = concurrentRowCount
-	migrationContext.ReplicaServerId = replicaServerID
-	migrationContext.ThrottleHTTPIntervalMillis = 100
-	migrationContext.ThrottleHTTPTimeoutMillis = 1000
-	migrationContext.HooksStatusIntervalSec = 1
-	migrationContext.CheckpointIntervalSeconds = 300
+	mctx.Noop = false
+	mctx.CutOverType = base.CutOverAtomic
+	mctx.AllowedRunningOnMaster = true
+	mctx.AllowedMasterMaster = true
+	mctx.OkToDropTable = f.okToDropTable
+	mctx.TimestampOldTable = f.timestampOldTable
+	mctx.CutOverExponentialBackoff = f.cutOverExponentialBackoff
+	mctx.AttemptInstantDDL = f.attemptInstantDDL
+	mctx.CriticalLoadIntervalMilliseconds = f.criticalLoadIntervalMillis
+	mctx.CriticalLoadHibernateSeconds = f.criticalLoadHibernateSeconds
+	mctx.InitiallyDropGhostTable = true
+	mctx.InitiallyDropOldTable = true
+	mctx.SkipMetadataLockCheck = true
+	mctx.SkipPortValidation = true
+	mctx.ApproveRenamedColumns = true
+	mctx.NullableUniqueKeyAllowed = true
+	mctx.AllowZeroInDate = true
+	mctx.CountTableRows = f.exactRowCount
+	mctx.ConcurrentCountTableRows = f.concurrentRowCount
+	mctx.ReplicaServerId = replicaServerID
+	mctx.ThrottleHTTPIntervalMillis = 100
+	mctx.ThrottleHTTPTimeoutMillis = 1000
+	mctx.HooksStatusIntervalSec = 1
+	mctx.CheckpointIntervalSeconds = 300
+}
 
+func applyInProcessGhOstTuning(mctx *base.MigrationContext, f *inProcessGhOstFlags) error {
+	heartbeatIntervalMillis := f.heartbeatIntervalMillis
 	if heartbeatIntervalMillis <= 0 {
 		heartbeatIntervalMillis = 100
 	}
+	exponentialBackoffMaxInterval := f.exponentialBackoffMaxInterval
 	if exponentialBackoffMaxInterval <= 0 {
 		exponentialBackoffMaxInterval = 64
 	}
-	migrationContext.SetHeartbeatIntervalMilliseconds(heartbeatIntervalMillis)
-	migrationContext.SetChunkSize(chunkSize)
-	migrationContext.SetDMLBatchSize(dmlBatchSize)
-	migrationContext.SetMaxLagMillisecondsThrottleThreshold(maxLagMillis)
-	migrationContext.SetNiceRatio(niceRatio)
-	migrationContext.SetDefaultNumRetries(defaultRetries)
-	_ = migrationContext.SetCutOverLockTimeoutSeconds(cutOverLockTimeout)
-	_ = migrationContext.SetExponentialBackoffMaxInterval(exponentialBackoffMaxInterval)
+	mctx.SetHeartbeatIntervalMilliseconds(heartbeatIntervalMillis)
+	mctx.SetChunkSize(f.chunkSize)
+	mctx.SetDMLBatchSize(f.dmlBatchSize)
+	mctx.SetMaxLagMillisecondsThrottleThreshold(f.maxLagMillis)
+	mctx.SetNiceRatio(f.niceRatio)
+	mctx.SetDefaultNumRetries(f.defaultRetries)
+	_ = mctx.SetCutOverLockTimeoutSeconds(f.cutOverLockTimeout)
+	_ = mctx.SetExponentialBackoffMaxInterval(exponentialBackoffMaxInterval)
 
-	if maxLoad != "" {
-		if err := migrationContext.ReadMaxLoad(maxLoad); err != nil {
+	if f.maxLoad != "" {
+		if err := mctx.ReadMaxLoad(f.maxLoad); err != nil {
 			return err
 		}
 	}
-	if criticalLoad != "" {
-		if err := migrationContext.ReadCriticalLoad(criticalLoad); err != nil {
+	if f.criticalLoad != "" {
+		if err := mctx.ReadCriticalLoad(f.criticalLoad); err != nil {
 			return err
 		}
 	}
-
-	migrationContext.ApplyCredentials()
-	migrationContext.SetConnectionCharset("utf8mb4,utf8,latin1")
-	return migrationContext.SetConnectionConfig("innodb")
+	return nil
 }
 
 // validateInProcessGhOstDestinations enforces defense-in-depth before gh-ost opens any TCP/binlog socket:

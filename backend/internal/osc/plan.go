@@ -85,114 +85,149 @@ func ParseOverrides(raw map[string]any) (*Overrides, error) {
 		if !OverrideKeySet[k] {
 			return nil, fmt.Errorf("%w: unknown key %s", ErrOverrideInvalid, k)
 		}
-		switch k {
-		case "max_load", "critical_load":
-			str, ok := v.(string)
-			if !ok || !loadPattern.MatchString(str) {
-				return nil, fmt.Errorf("%w: %s value", ErrOverrideInvalid, k)
-			}
-			if k == "max_load" {
-				out.MaxLoad = &str
-			} else {
-				out.CriticalLoad = &str
-			}
-		case "nice_ratio":
-			var fv float64
-			var ok bool
-			switch n := v.(type) {
-			case float64:
-				fv, ok = n, true
-			case int:
-				fv, ok = float64(n), true
-			}
-			if !ok || fv < 0 || fv > 100 {
-				return nil, fmt.Errorf("%w: %s out of range", ErrOverrideInvalid, k)
-			}
-			out.NiceRatio = &fv
-		case "exact_rowcount", "concurrent_rowcount", "ok_to_drop_table",
-			"timestamp_old_table", "cut_over_exponential_backoff", "attempt_instant_ddl":
-			bv, ok := v.(bool)
-			if !ok {
-				return nil, fmt.Errorf("%w: %s value", ErrOverrideInvalid, k)
-			}
-			switch k {
-			case "exact_rowcount":
-				out.ExactRowCount = &bv
-			case "concurrent_rowcount":
-				out.ConcurrentRowCount = &bv
-			case "ok_to_drop_table":
-				out.OkToDropTable = &bv
-			case "timestamp_old_table":
-				out.TimestampOldTable = &bv
-			case "cut_over_exponential_backoff":
-				out.CutOverExponentialBackoff = &bv
-			case "attempt_instant_ddl":
-				out.AttemptInstantDDL = &bv
-			}
-		case "chunk_size", "dml_batch_size", "max_lag", "retries",
-			"critical_load_interval_millis", "critical_load_hibernate_seconds",
-			"cut_over_lock_timeout_seconds", "heartbeat_interval_millis",
-			"exponential_backoff_max_interval":
-			// JSON decodes numbers as float64; native Go callers may pass int.
-			iv := -1
-			switch n := v.(type) {
-			case float64:
-				if n == float64(int(n)) {
-					iv = int(n)
-				}
-			case int:
-				iv = n
-			}
-			if iv < 0 {
-				return nil, fmt.Errorf("%w: %s value", ErrOverrideInvalid, k)
-			}
-			lo, hi := 0, 0
-			switch k {
-			case "chunk_size":
-				lo, hi = 1, 100000
-			case "dml_batch_size":
-				lo, hi = 1, 1000
-			case "max_lag":
-				lo, hi = 0, 86400
-			case "retries":
-				lo, hi = 1, 120
-			case "critical_load_interval_millis":
-				lo, hi = 0, 60000
-			case "critical_load_hibernate_seconds":
-				lo, hi = 0, 86400
-			case "cut_over_lock_timeout_seconds":
-				lo, hi = 1, 30
-			case "heartbeat_interval_millis":
-				lo, hi = 50, 10000
-			case "exponential_backoff_max_interval":
-				lo, hi = 2, 640
-			}
-			if iv < lo || iv > hi {
-				return nil, fmt.Errorf("%w: %s out of range", ErrOverrideInvalid, k)
-			}
-			switch k {
-			case "chunk_size":
-				out.ChunkSize = &iv
-			case "dml_batch_size":
-				out.DMLBatchSize = &iv
-			case "max_lag":
-				out.MaxLag = &iv
-			case "retries":
-				out.Retries = &iv
-			case "critical_load_interval_millis":
-				out.CriticalLoadIntervalMillis = &iv
-			case "critical_load_hibernate_seconds":
-				out.CriticalLoadHibernateSeconds = &iv
-			case "cut_over_lock_timeout_seconds":
-				out.CutOverLockTimeoutSeconds = &iv
-			case "heartbeat_interval_millis":
-				out.HeartbeatIntervalMillis = &iv
-			case "exponential_backoff_max_interval":
-				out.ExponentialBackoffMaxInterval = &iv
-			}
+		if err := applyOverride(out, k, v); err != nil {
+			return nil, err
 		}
 	}
 	return out, nil
+}
+
+func applyOverride(out *Overrides, k string, v any) error {
+	switch k {
+	case "max_load", "critical_load":
+		return applyLoadOverride(out, k, v)
+	case "nice_ratio":
+		return applyNiceRatioOverride(out, k, v)
+	case "exact_rowcount", "concurrent_rowcount", "ok_to_drop_table",
+		"timestamp_old_table", "cut_over_exponential_backoff", "attempt_instant_ddl":
+		return applyBoolOverride(out, k, v)
+	case "chunk_size", "dml_batch_size", "max_lag", "retries",
+		"critical_load_interval_millis", "critical_load_hibernate_seconds",
+		"cut_over_lock_timeout_seconds", "heartbeat_interval_millis",
+		"exponential_backoff_max_interval":
+		return applyIntOverride(out, k, v)
+	}
+	return nil
+}
+
+func applyLoadOverride(out *Overrides, k string, v any) error {
+	str, ok := v.(string)
+	if !ok || !loadPattern.MatchString(str) {
+		return fmt.Errorf("%w: %s value", ErrOverrideInvalid, k)
+	}
+	if k == "max_load" {
+		out.MaxLoad = &str
+	} else {
+		out.CriticalLoad = &str
+	}
+	return nil
+}
+
+func applyNiceRatioOverride(out *Overrides, k string, v any) error {
+	var fv float64
+	var ok bool
+	switch n := v.(type) {
+	case float64:
+		fv, ok = n, true
+	case int:
+		fv, ok = float64(n), true
+	}
+	if !ok || fv < 0 || fv > 100 {
+		return fmt.Errorf("%w: %s out of range", ErrOverrideInvalid, k)
+	}
+	out.NiceRatio = &fv
+	return nil
+}
+
+func applyBoolOverride(out *Overrides, k string, v any) error {
+	bv, ok := v.(bool)
+	if !ok {
+		return fmt.Errorf("%w: %s value", ErrOverrideInvalid, k)
+	}
+	switch k {
+	case "exact_rowcount":
+		out.ExactRowCount = &bv
+	case "concurrent_rowcount":
+		out.ConcurrentRowCount = &bv
+	case "ok_to_drop_table":
+		out.OkToDropTable = &bv
+	case "timestamp_old_table":
+		out.TimestampOldTable = &bv
+	case "cut_over_exponential_backoff":
+		out.CutOverExponentialBackoff = &bv
+	case "attempt_instant_ddl":
+		out.AttemptInstantDDL = &bv
+	}
+	return nil
+}
+
+func applyIntOverride(out *Overrides, k string, v any) error {
+	// JSON decodes numbers as float64; native Go callers may pass int.
+	iv := -1
+	switch n := v.(type) {
+	case float64:
+		if n == float64(int(n)) {
+			iv = int(n)
+		}
+	case int:
+		iv = n
+	}
+	if iv < 0 {
+		return fmt.Errorf("%w: %s value", ErrOverrideInvalid, k)
+	}
+	lo, hi := overrideIntRange(k)
+	if iv < lo || iv > hi {
+		return fmt.Errorf("%w: %s out of range", ErrOverrideInvalid, k)
+	}
+	assignIntOverride(out, k, iv)
+	return nil
+}
+
+func overrideIntRange(k string) (int, int) {
+	switch k {
+	case "chunk_size":
+		return 1, 100000
+	case "dml_batch_size":
+		return 1, 1000
+	case "max_lag":
+		return 0, 86400
+	case "retries":
+		return 1, 120
+	case "critical_load_interval_millis":
+		return 0, 60000
+	case "critical_load_hibernate_seconds":
+		return 0, 86400
+	case "cut_over_lock_timeout_seconds":
+		return 1, 30
+	case "heartbeat_interval_millis":
+		return 50, 10000
+	case "exponential_backoff_max_interval":
+		return 2, 640
+	}
+	return 0, 0
+}
+
+func assignIntOverride(out *Overrides, k string, iv int) {
+	switch k {
+	case "chunk_size":
+		out.ChunkSize = &iv
+	case "dml_batch_size":
+		out.DMLBatchSize = &iv
+	case "max_lag":
+		out.MaxLag = &iv
+	case "retries":
+		out.Retries = &iv
+	case "critical_load_interval_millis":
+		out.CriticalLoadIntervalMillis = &iv
+	case "critical_load_hibernate_seconds":
+		out.CriticalLoadHibernateSeconds = &iv
+	case "cut_over_lock_timeout_seconds":
+		out.CutOverLockTimeoutSeconds = &iv
+	case "heartbeat_interval_millis":
+		out.HeartbeatIntervalMillis = &iv
+	case "exponential_backoff_max_interval":
+		out.ExponentialBackoffMaxInterval = &iv
+	}
 }
 
 // Merge returns the effective tuning set after applying overrides on top of defaults.

@@ -268,57 +268,78 @@ func walkCTEPurity(toks []fingerprint.Token) *bizerr.CodedError {
 		if t.Kind != fingerprint.TokWord || t.Text != "with" {
 			continue
 		}
-		pos := i + 1
-		if w := tokenWord(toks, pos); w == "recursive" {
-			pos++
-		}
-		for {
-			// CTE name (identifier)
-			if tokenWord(toks, pos) == "" {
-				return bizerr.QueryOnlySingleSelect()
-			}
-			pos++
-			// Optional column list
-			if pos < len(toks) && toks[pos].IsPunct("(") {
-				end, ok := matchParen(toks, pos)
-				if !ok {
-					return bizerr.QueryOnlySingleSelect()
-				}
-				pos = end + 1
-			}
-			// AS [NOT] [MATERIALIZED] ( body )
-			if w := tokenWord(toks, pos); w != "as" {
-				return bizerr.QueryOnlySingleSelect()
-			}
-			pos++
-			if w := tokenWord(toks, pos); w == "not" {
-				pos++
-			}
-			if w := tokenWord(toks, pos); w == "materialized" {
-				pos++
-			}
-			if pos >= len(toks) || !toks[pos].IsPunct("(") {
-				return bizerr.QueryOnlySingleSelect()
-			}
-			bodyStart := pos + 1
-			end, ok := matchParen(toks, pos)
-			if !ok {
-				return bizerr.QueryOnlySingleSelect()
-			}
-			head := tokenWord(toks, bodyStart)
-			if head == "" || !statementHeads[head] {
-				return bizerr.QueryOnlySingleSelect()
-			}
-			pos = end + 1
-			// Next CTE or end of WITH chain (comma-separated)
-			if pos < len(toks) && toks[pos].IsPunct(",") {
-				pos++
-				continue
-			}
-			break
+		if _, verr := walkWithChain(toks, i+1); verr != nil {
+			return verr
 		}
 	}
 	return nil
+}
+
+// walkWithChain validates a comma-separated WITH chain starting at pos and returns the position after it.
+func walkWithChain(toks []fingerprint.Token, pos int) (int, *bizerr.CodedError) {
+	if w := tokenWord(toks, pos); w == "recursive" {
+		pos++
+	}
+	for {
+		next, verr := walkCTEBody(toks, pos)
+		if verr != nil {
+			return 0, verr
+		}
+		pos = next
+		if pos < len(toks) && toks[pos].IsPunct(",") {
+			pos++
+			continue
+		}
+		return pos, nil
+	}
+}
+
+// walkCTEBody validates one CTE definition starting at pos (name, optional column list, AS [NOT] [MATERIALIZED] (body))
+// and returns the position after the closing parenthesis of the CTE body.
+func walkCTEBody(toks []fingerprint.Token, pos int) (int, *bizerr.CodedError) {
+	if tokenWord(toks, pos) == "" {
+		return 0, bizerr.QueryOnlySingleSelect()
+	}
+	pos++
+	if pos < len(toks) && toks[pos].IsPunct("(") {
+		end, ok := matchParen(toks, pos)
+		if !ok {
+			return 0, bizerr.QueryOnlySingleSelect()
+		}
+		pos = end + 1
+	}
+	pos, verr := skipMaterializedKeyword(toks, pos)
+	if verr != nil {
+		return 0, verr
+	}
+	if pos >= len(toks) || !toks[pos].IsPunct("(") {
+		return 0, bizerr.QueryOnlySingleSelect()
+	}
+	bodyStart := pos + 1
+	end, ok := matchParen(toks, pos)
+	if !ok {
+		return 0, bizerr.QueryOnlySingleSelect()
+	}
+	head := tokenWord(toks, bodyStart)
+	if head == "" || !statementHeads[head] {
+		return 0, bizerr.QueryOnlySingleSelect()
+	}
+	return end + 1, nil
+}
+
+// skipMaterializedKeyword consumes the "AS [NOT] [MATERIALIZED]" prefix of a CTE body.
+func skipMaterializedKeyword(toks []fingerprint.Token, pos int) (int, *bizerr.CodedError) {
+	if w := tokenWord(toks, pos); w != "as" {
+		return 0, bizerr.QueryOnlySingleSelect()
+	}
+	pos++
+	if w := tokenWord(toks, pos); w == "not" {
+		pos++
+	}
+	if w := tokenWord(toks, pos); w == "materialized" {
+		pos++
+	}
+	return pos, nil
 }
 
 // tokenWord returns the lowercase word at idx, or an empty string for non-word tokens.

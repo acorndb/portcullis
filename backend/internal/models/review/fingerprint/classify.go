@@ -122,49 +122,8 @@ func (w *walker) parseWithCTEs() string {
 		w.pos++
 	}
 	for {
-		if !w.isIdentLike() {
-			return ""
-		}
-		namePos := w.pos
-		cte := tableIdentity{name: mustName(*w.cur()), quoted: w.cur().Kind == TokQuotedIdent, namespace: "cte"}
-		w.markRole(privacy.KindCTE, cte.name)
-		w.res.roles[namePos].relation = RelationDefine
-		w.res.roles[namePos].namespace = "cte"
-		w.res.roles[namePos].table = cte
-		w.res.roles[namePos].canonicalKind = privacy.KindTable
-		cteKey := identityBindingKey(cte.name, cte.quoted)
-		// A non-recursive CTE body resolves its own name as a physical table.
-		// Only a WITH RECURSIVE body may resolve the current CTE to itself.
-		if recursive {
-			w.ctes[cteKey] = cte
-		}
-		w.pos++
-		if w.atPunct("(") {
-			columnStart := w.pos
-			if !w.parseColumnListParen() {
-				return ""
-			}
-			for i := columnStart; i < w.pos; i++ {
-				if w.res.roles[i].kind == privacy.KindColumn {
-					w.res.roles[i].parent = cte
-					w.res.roles[i].parentResolved = true
-				}
-			}
-		}
-		if !w.atWord("as") {
-			return ""
-		}
-		w.pos++
-		if w.atWord("not") {
-			w.pos++
-		}
-		if w.atWord("materialized") {
-			w.pos++
-		}
-		if !w.atPunct("(") {
-			return ""
-		}
-		if !w.parseParenSubquery() {
+		cte, cteKey, ok := w.parseCTEDefinition(recursive)
+		if !ok {
 			return ""
 		}
 		// The CTE becomes visible after its body, so following CTEs and the
@@ -186,6 +145,64 @@ func (w *walker) parseWithCTEs() string {
 	}
 	w.pos++
 	return kind
+}
+
+// parseCTEDefinition parses one CTE name, optional column list, and body.
+func (w *walker) parseCTEDefinition(recursive bool) (tableIdentity, string, bool) {
+	if !w.isIdentLike() {
+		return tableIdentity{}, "", false
+	}
+	namePos := w.pos
+	cte := tableIdentity{name: mustName(*w.cur()), quoted: w.cur().Kind == TokQuotedIdent, namespace: "cte"}
+	w.markRole(privacy.KindCTE, cte.name)
+	w.res.roles[namePos].relation = RelationDefine
+	w.res.roles[namePos].namespace = "cte"
+	w.res.roles[namePos].table = cte
+	w.res.roles[namePos].canonicalKind = privacy.KindTable
+	cteKey := identityBindingKey(cte.name, cte.quoted)
+	// A non-recursive CTE body resolves its own name as a physical table.
+	// Only a WITH RECURSIVE body may resolve the current CTE to itself.
+	if recursive {
+		w.ctes[cteKey] = cte
+	}
+	w.pos++
+	if w.atPunct("(") {
+		if !w.parseCTEColumnList(cte) {
+			return tableIdentity{}, "", false
+		}
+	}
+	if !w.atWord("as") {
+		return tableIdentity{}, "", false
+	}
+	w.pos++
+	if w.atWord("not") {
+		w.pos++
+	}
+	if w.atWord("materialized") {
+		w.pos++
+	}
+	if !w.atPunct("(") {
+		return tableIdentity{}, "", false
+	}
+	if !w.parseParenSubquery() {
+		return tableIdentity{}, "", false
+	}
+	return cte, cteKey, true
+}
+
+// parseCTEColumnList parses a CTE column list and binds its columns to the CTE.
+func (w *walker) parseCTEColumnList(cte tableIdentity) bool {
+	columnStart := w.pos
+	if !w.parseColumnListParen() {
+		return false
+	}
+	for i := columnStart; i < w.pos; i++ {
+		if w.res.roles[i].kind == privacy.KindColumn {
+			w.res.roles[i].parent = cte
+			w.res.roles[i].parentResolved = true
+		}
+	}
+	return true
 }
 
 type identifierPart struct {

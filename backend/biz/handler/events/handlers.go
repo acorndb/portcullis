@@ -51,40 +51,46 @@ func HandleStreamDomainEvents(hub *realtime.Hub) app.HandlerFunc {
 		keepalive := time.NewTicker(sseKeepaliveInterval)
 		defer keepalive.Stop()
 
-		ctxDone := ctx.Done()
-		for {
-			select {
-			case <-ctxDone:
+		pumpDomainEvents(ctx, stream, ch, keepalive)
+	}
+}
+
+func pumpDomainEvents(ctx context.Context, stream *hertzsse.Stream, ch <-chan realtime.Delivery, keepalive *time.Ticker) {
+	ctxDone := ctx.Done()
+	for {
+		select {
+		case <-ctxDone:
+			return
+		case delivery, ok := <-ch:
+			if !ok {
 				return
-			case delivery, ok := <-ch:
-				if !ok {
-					return
-				}
-				if delivery.Resync {
-					if err := stream.WriteRaw("event: resync\ndata: {\"reason\":\"buffer_overflow\"}\n\n"); err != nil {
-						return
-					}
-					continue
-				}
-				payload, err := json.Marshal(delivery.Envelope)
-				if err != nil {
-					continue
-				}
-				frame := fmt.Sprintf("id: %s\nevent: %s\ndata: %s\n\n",
-					sanitizeSSEField(delivery.Envelope.ID),
-					sanitizeSSEField(delivery.Envelope.Type),
-					payload,
-				)
-				if err := stream.WriteRaw(frame); err != nil {
-					return
-				}
-			case <-keepalive.C:
-				if err := stream.WriteRaw(": keepalive\n\n"); err != nil {
-					return
-				}
+			}
+			if !writeDomainEvent(stream, delivery) {
+				return
+			}
+		case <-keepalive.C:
+			if err := stream.WriteRaw(": keepalive\n\n"); err != nil {
+				return
 			}
 		}
 	}
+}
+
+// writeDomainEvent writes one SSE frame; false means the stream must stop.
+func writeDomainEvent(stream *hertzsse.Stream, delivery realtime.Delivery) bool {
+	if delivery.Resync {
+		return stream.WriteRaw("event: resync\ndata: {\"reason\":\"buffer_overflow\"}\n\n") == nil
+	}
+	payload, err := json.Marshal(delivery.Envelope)
+	if err != nil {
+		return true
+	}
+	frame := fmt.Sprintf("id: %s\nevent: %s\ndata: %s\n\n",
+		sanitizeSSEField(delivery.Envelope.ID),
+		sanitizeSSEField(delivery.Envelope.Type),
+		payload,
+	)
+	return stream.WriteRaw(frame) == nil
 }
 
 func sanitizeSSEField(s string) string {

@@ -169,17 +169,9 @@ func (w *walker) parseSelectBody() {
 func (w *walker) parseSelectBodyWithParent(parent int) {
 	scopeID := w.pushSelectScope(parent)
 	defer w.popSelectScope(scopeID)
-	if w.atWord("distinct") {
-		w.pos++
-		if w.atWord("on") {
-			w.pos++
-			if !w.parseParenExpr() {
-				w.fail()
-				return
-			}
-		}
-	} else if w.atWord("all") {
-		w.pos++
+	if !w.parseSelectModifiers() {
+		w.fail()
+		return
 	}
 	w.withRelations(RelationRead, RelationRead, func() {
 		w.parseExprSeq(true, true, selectStops...)
@@ -188,89 +180,118 @@ func (w *walker) parseSelectBodyWithParent(parent int) {
 		if w.atPunct(")") {
 			return // Subquery closing is handled by the parenthesis consumer
 		}
-		switch {
-		case w.atWord("from"):
-			w.pos++
-			w.withRelations(RelationRead, RelationRead, w.parseFromClause)
-		case w.atWord("where"):
-			w.pos++
-			w.withRelations(RelationFilter, RelationFilter, func() {
-				w.parseExprSeq(false, true, append(selectStops, "returning")...)
-			})
-		case w.atWord("group"):
-			w.pos++
-			if !w.atWord("by") {
-				w.fail()
-				return
-			}
-			w.pos++
-			w.withRelations(RelationFilter, RelationFilter, func() {
-				w.parseExprSeq(false, true, selectStops...)
-			})
-		case w.atWord("having"):
-			w.pos++
-			w.withRelations(RelationFilter, RelationFilter, func() {
-				w.parseExprSeq(false, true, selectStops...)
-			})
-		case w.atWord("window"):
-			w.pos++
-			for {
-				if !w.isIdentLike() {
-					w.fail()
-					return
-				}
-				w.markRole(privacy.KindAlias, mustName(*w.cur()))
-				w.pos++
-				if !w.atWord("as") {
-					w.fail()
-					return
-				}
-				w.pos++
-				if !w.parseParenExpr() {
-					w.fail()
-					return
-				}
-				if w.atPunct(",") {
-					w.pos++
-					continue
-				}
-				break
-			}
-		case w.atWord("order"):
-			w.pos++
-			if !w.atWord("by") {
-				w.fail()
-				return
-			}
-			w.pos++
-			w.withRelations(RelationFilter, RelationFilter, w.parseOrderItems)
-		case w.atWord("limit"):
-			w.parseLimitClause()
-		case w.atWord("offset"):
-			w.pos++
-			if !w.atLiteral() {
-				w.fail()
-				return
-			}
-			w.pos++
-			w.skipIf("row", "rows")
-		case w.atWord("union"):
-			w.pos++
-			w.skipIf("all", "distinct")
-			if !w.atWord("select") {
-				w.fail()
-				return
-			}
-			w.pos++
-			// UNION branches are peer query blocks and do not inherit FROM relations from the preceding branch.
-			w.parseSelectBodyWithParent(parent)
-		case w.atWord("for"):
-			w.parseLockClause()
-		default:
-			w.fail()
+		if !w.parseSelectClause(parent) {
 			return
 		}
 	}
+}
+
+func (w *walker) parseSelectModifiers() bool {
+	if w.atWord("distinct") {
+		w.pos++
+		if w.atWord("on") {
+			w.pos++
+			if !w.parseParenExpr() {
+				return false
+			}
+		}
+		return true
+	}
+	if w.atWord("all") {
+		w.pos++
+	}
+	return true
+}
+
+func (w *walker) parseSelectClause(parent int) bool {
+	switch {
+	case w.atWord("from"):
+		w.pos++
+		w.withRelations(RelationRead, RelationRead, w.parseFromClause)
+	case w.atWord("where"):
+		w.pos++
+		w.withRelations(RelationFilter, RelationFilter, func() {
+			w.parseExprSeq(false, true, append(selectStops, "returning")...)
+		})
+	case w.atWord("group"):
+		w.pos++
+		if !w.atWord("by") {
+			w.fail()
+			return false
+		}
+		w.pos++
+		w.withRelations(RelationFilter, RelationFilter, func() {
+			w.parseExprSeq(false, true, selectStops...)
+		})
+	case w.atWord("having"):
+		w.pos++
+		w.withRelations(RelationFilter, RelationFilter, func() {
+			w.parseExprSeq(false, true, selectStops...)
+		})
+	case w.atWord("window"):
+		return w.parseWindowClause()
+	case w.atWord("order"):
+		w.pos++
+		if !w.atWord("by") {
+			w.fail()
+			return false
+		}
+		w.pos++
+		w.withRelations(RelationFilter, RelationFilter, w.parseOrderItems)
+	case w.atWord("limit"):
+		w.parseLimitClause()
+	case w.atWord("offset"):
+		w.pos++
+		if !w.atLiteral() {
+			w.fail()
+			return false
+		}
+		w.pos++
+		w.skipIf("row", "rows")
+	case w.atWord("union"):
+		w.pos++
+		w.skipIf("all", "distinct")
+		if !w.atWord("select") {
+			w.fail()
+			return false
+		}
+		w.pos++
+		// UNION branches are peer query blocks and do not inherit FROM relations from the preceding branch.
+		w.parseSelectBodyWithParent(parent)
+	case w.atWord("for"):
+		w.parseLockClause()
+	default:
+		w.fail()
+		return false
+	}
+	return true
+}
+
+func (w *walker) parseWindowClause() bool {
+	w.pos++
+	for {
+		if !w.isIdentLike() {
+			w.fail()
+			return false
+		}
+		w.markRole(privacy.KindAlias, mustName(*w.cur()))
+		w.pos++
+		if !w.atWord("as") {
+			w.fail()
+			return false
+		}
+		w.pos++
+		if !w.parseParenExpr() {
+			w.fail()
+			return false
+		}
+		if w.atPunct(",") {
+			w.pos++
+			continue
+		}
+		break
+	}
+	return true
 }
 
 // atLiteral reports whether the current position is a literal token (including null/true/false word literals).
@@ -511,57 +532,7 @@ func (w *walker) parseInsertTails() {
 	for !w.eof() {
 		switch {
 		case w.atWord("on"):
-			w.pos++
-			if w.atWord("conflict") {
-				w.pos++
-				w.res.features = append(w.res.features, "on_conflict")
-				if w.atPunct("(") {
-					w.columnRelation = RelationFilter
-					if !w.parseColumnListParen() {
-						w.fail()
-						return
-					}
-				}
-				if w.atWord("on") {
-					w.pos++
-					w.parseExprSeq(false, true, "do", "where", "returning")
-				}
-				if !w.atWord("do") {
-					w.fail()
-					return
-				}
-				w.pos++
-				switch {
-				case w.atWord("nothing"):
-					w.pos++
-				case w.atWord("update"):
-					w.pos++
-					if !w.atWord("set") {
-						w.fail()
-						return
-					}
-					w.pos++
-					w.withRelations(RelationWrite, RelationWrite, w.parseSetAssignments)
-				default:
-					w.fail()
-					return
-				}
-			} else if w.atWord("duplicate") {
-				w.pos++
-				if !w.atWord("key") {
-					w.fail()
-					return
-				}
-				w.pos++
-				if !w.atWord("update") {
-					w.fail()
-					return
-				}
-				w.pos++
-				w.res.features = append(w.res.features, "on_duplicate_key_update")
-				w.withRelations(RelationWrite, RelationWrite, w.parseSetAssignments)
-			} else {
-				w.fail()
+			if !w.parseOnConflictTail() {
 				return
 			}
 		case w.atWord("returning"):
@@ -574,6 +545,68 @@ func (w *walker) parseInsertTails() {
 			return
 		}
 	}
+}
+
+func (w *walker) parseOnConflictTail() bool {
+	w.pos++
+	if w.atWord("conflict") {
+		return w.parseOnConflictClause()
+	}
+	if w.atWord("duplicate") {
+		w.pos++
+		if !w.atWord("key") {
+			w.fail()
+			return false
+		}
+		w.pos++
+		if !w.atWord("update") {
+			w.fail()
+			return false
+		}
+		w.pos++
+		w.res.features = append(w.res.features, "on_duplicate_key_update")
+		w.withRelations(RelationWrite, RelationWrite, w.parseSetAssignments)
+		return true
+	}
+	w.fail()
+	return false
+}
+
+func (w *walker) parseOnConflictClause() bool {
+	w.pos++
+	w.res.features = append(w.res.features, "on_conflict")
+	if w.atPunct("(") {
+		w.columnRelation = RelationFilter
+		if !w.parseColumnListParen() {
+			w.fail()
+			return false
+		}
+	}
+	if w.atWord("on") {
+		w.pos++
+		w.parseExprSeq(false, true, "do", "where", "returning")
+	}
+	if !w.atWord("do") {
+		w.fail()
+		return false
+	}
+	w.pos++
+	switch {
+	case w.atWord("nothing"):
+		w.pos++
+	case w.atWord("update"):
+		w.pos++
+		if !w.atWord("set") {
+			w.fail()
+			return false
+		}
+		w.pos++
+		w.withRelations(RelationWrite, RelationWrite, w.parseSetAssignments)
+	default:
+		w.fail()
+		return false
+	}
+	return true
 }
 
 // parseUpdateBody parses the UPDATE body.

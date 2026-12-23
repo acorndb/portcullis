@@ -256,38 +256,12 @@ func RenderAnonymizedDetailed(
 			continue
 		}
 		if s := st.specialAt(i); s != nil {
-			switch s.kind {
-			case specialInList:
-				lt := "param"
-				for j := s.tokStart; j < s.tokEnd; j++ {
-					if l, ok := LiteralTypeOf(toks[j]); ok {
-						lt = string(l)
-						break
-					}
-				}
-				parts = append(parts, "(", ":"+lt+fmt.Sprintf("[%d]", s.count), ")")
-				skipUntil = s.tokEnd
-				continue
-			case specialValuesTuples:
-				// Render only the first tuple and collapse the rest into an [n] marker.
-				inner, _, err := st.renderTupleInsideAnon(i, mapper, collector)
-				if err != nil {
-					return "", nil, err
-				}
-				parts = append(parts, "(")
-				parts = append(parts, inner...)
-				parts = append(parts, ")", fmt.Sprintf("[%d]", s.count))
-				skipUntil = s.tokEnd
-				continue
-			case specialLimitComma:
-				// Anonymized output preserves surface order (limit :int , :int); canonical folding applies only to canonical.
-				for j := s.tokStart; j < s.tokEnd; j++ {
-					ev, err := st.anonEvent(j, mapper, collector)
-					if err != nil {
-						return "", nil, err
-					}
-					parts = append(parts, ev)
-				}
+			events, handled, err := st.renderSpecialAnon(s, i, mapper, collector)
+			if err != nil {
+				return "", nil, err
+			}
+			if handled {
+				parts = append(parts, events...)
 				skipUntil = s.tokEnd
 				continue
 			}
@@ -299,6 +273,51 @@ func RenderAnonymizedDetailed(
 		parts = append(parts, ev)
 	}
 	return strings.Join(parts, " "), collector.objects, nil
+}
+
+func (st *renderState) renderSpecialAnon(
+	s *specialSpan,
+	openIdx int,
+	mapper *privacy.RunMapper,
+	collector *objectCollector,
+) ([]string, bool, error) {
+	switch s.kind {
+	case specialInList:
+		return st.renderInListAnon(s), true, nil
+	case specialValuesTuples:
+		// Render only the first tuple and collapse the rest into an [n] marker.
+		inner, _, err := st.renderTupleInsideAnon(openIdx, mapper, collector)
+		if err != nil {
+			return nil, true, err
+		}
+		parts := append([]string{"("}, inner...)
+		parts = append(parts, ")", fmt.Sprintf("[%d]", s.count))
+		return parts, true, nil
+	case specialLimitComma:
+		// Anonymized output preserves surface order (limit :int , :int); canonical folding applies only to canonical.
+		var parts []string
+		for j := s.tokStart; j < s.tokEnd; j++ {
+			ev, err := st.anonEvent(j, mapper, collector)
+			if err != nil {
+				return nil, true, err
+			}
+			parts = append(parts, ev)
+		}
+		return parts, true, nil
+	default:
+		return nil, false, nil
+	}
+}
+
+func (st *renderState) renderInListAnon(s *specialSpan) []string {
+	lt := "param"
+	for j := s.tokStart; j < s.tokEnd; j++ {
+		if l, ok := LiteralTypeOf(st.toks[j]); ok {
+			lt = string(l)
+			break
+		}
+	}
+	return []string{"(", ":" + lt + fmt.Sprintf("[%d]", s.count), ")"}
 }
 
 // renderTupleInsideAnon renders anonymous tokens inside the first VALUES tuple; returns the position of the matching ')'.

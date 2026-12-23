@@ -111,6 +111,14 @@ func (b *validityBuilder) addCreateTableObjectRequirements(
 	start, end int,
 	target ValidityObject,
 ) {
+	declaredColumns := b.declaredColumnsInSpan(start, end)
+	referencedColumns := b.referencedColumnsInSpan(start, end, target, declaredColumns)
+	for pos := start; pos < end; pos++ {
+		b.addCreateTablePositionRequirement(pos, target, referencedColumns)
+	}
+}
+
+func (b *validityBuilder) declaredColumnsInSpan(start, end int) map[ValidityObject]bool {
 	declaredColumns := map[ValidityObject]bool{}
 	for pos := start; pos < end; pos++ {
 		role := b.walk.roles[pos]
@@ -121,101 +129,130 @@ func (b *validityBuilder) addCreateTableObjectRequirements(
 			declaredColumns[object] = true
 		}
 	}
+	return declaredColumns
+}
 
+func (b *validityBuilder) referencedColumnsInSpan(
+	start, end int,
+	target ValidityObject,
+	declaredColumns map[ValidityObject]bool,
+) map[int]bool {
 	referencedColumns := map[int]bool{}
 	for pos := start; pos < end; pos++ {
 		if b.toks[pos].Kind != TokWord || b.toks[pos].Text != "references" {
 			continue
 		}
-		tablePos := -1
-		for next := pos + 1; next < end; next++ {
-			if b.walk.roles[next].kind == privacy.KindTable {
-				tablePos = next
-				break
-			}
-		}
-		if tablePos < 0 {
-			continue
-		}
-		referencedTable, ok := b.objectAt(tablePos)
-		if !ok {
-			b.invalidate("unmapped_create_table_reference")
-			continue
-		}
-		for next := tablePos + 1; next < end; next++ {
-			if b.toks[next].IsPunct(",") {
-				break
-			}
-			if !b.toks[next].IsPunct("(") {
-				continue
-			}
-			closePos := matchingParenPosition(b.toks, next)
-			if closePos < 0 {
-				break
-			}
-			for columnPos := next + 1; columnPos < closePos; columnPos++ {
-				role := b.walk.roles[columnPos]
-				if role.kind != privacy.KindColumn ||
-					role.relation != RelationReference {
-					continue
-				}
-				column, mapped := b.objectAt(columnPos)
-				if !mapped {
-					b.invalidate("unmapped_create_table_reference")
-					continue
-				}
-				if referencedTable == target {
-					if declaredColumns[column] {
-						// A self-referencing FK binds to a column created by
-						// this same statement. It is not a catalog
-						// precondition.
-						continue
-					}
-					b.invalidate("unresolved_create_table_self_reference")
-					continue
-				}
-				referencedColumns[columnPos] = true
-			}
+		b.collectReferenceColumns(pos, end, target, declaredColumns, referencedColumns)
+	}
+	return referencedColumns
+}
+
+func (b *validityBuilder) collectReferenceColumns(
+	refPos, end int,
+	target ValidityObject,
+	declaredColumns map[ValidityObject]bool,
+	referencedColumns map[int]bool,
+) {
+	tablePos := -1
+	for next := refPos + 1; next < end; next++ {
+		if b.walk.roles[next].kind == privacy.KindTable {
+			tablePos = next
 			break
 		}
 	}
+	if tablePos < 0 {
+		return
+	}
+	referencedTable, ok := b.objectAt(tablePos)
+	if !ok {
+		b.invalidate("unmapped_create_table_reference")
+		return
+	}
+	for next := tablePos + 1; next < end; next++ {
+		if b.toks[next].IsPunct(",") {
+			break
+		}
+		if !b.toks[next].IsPunct("(") {
+			continue
+		}
+		closePos := matchingParenPosition(b.toks, next)
+		if closePos < 0 {
+			break
+		}
+		b.collectReferenceParenColumns(next, closePos, referencedTable, target, declaredColumns, referencedColumns)
+		break
+	}
+}
 
-	for pos := start; pos < end; pos++ {
-		role := b.walk.roles[pos]
-		switch role.kind {
-		case privacy.KindTable:
-			if role.relation == RelationDefine {
+func (b *validityBuilder) collectReferenceParenColumns(
+	openPos, closePos int,
+	referencedTable, target ValidityObject,
+	declaredColumns map[ValidityObject]bool,
+	referencedColumns map[int]bool,
+) {
+	for columnPos := openPos + 1; columnPos < closePos; columnPos++ {
+		role := b.walk.roles[columnPos]
+		if role.kind != privacy.KindColumn || role.relation != RelationReference {
+			continue
+		}
+		column, mapped := b.objectAt(columnPos)
+		if !mapped {
+			b.invalidate("unmapped_create_table_reference")
+			continue
+		}
+		if referencedTable == target {
+			if declaredColumns[column] {
+				// A self-referencing FK binds to a column created by
+				// this same statement. It is not a catalog
+				// precondition.
 				continue
 			}
-			object, ok := b.objectAt(pos)
-			if ok && object != target {
-				b.addRequirement(ValidityRequirement{
-					Object: object, State: ValidityRequirementPresent,
-					Condition: ValidityConditionNone,
-				})
-			}
-		case privacy.KindColumn:
-			if !referencedColumns[pos] {
-				continue
-			}
-			object, ok := b.objectAt(pos)
-			if ok {
-				b.addRequirement(ValidityRequirement{
-					Object: object, State: ValidityRequirementPresent,
-					Condition: ValidityConditionNone,
-				})
-			}
-		case privacy.KindIndex:
-			if role.relation == RelationDefine {
-				continue
-			}
-			object, ok := b.objectAt(pos)
-			if ok {
-				b.addRequirement(ValidityRequirement{
-					Object: object, State: ValidityRequirementPresent,
-					Condition: ValidityConditionNone,
-				})
-			}
+			b.invalidate("unresolved_create_table_self_reference")
+			continue
+		}
+		referencedColumns[columnPos] = true
+	}
+}
+
+func (b *validityBuilder) addCreateTablePositionRequirement(
+	pos int,
+	target ValidityObject,
+	referencedColumns map[int]bool,
+) {
+	role := b.walk.roles[pos]
+	switch role.kind {
+	case privacy.KindTable:
+		if role.relation == RelationDefine {
+			return
+		}
+		object, ok := b.objectAt(pos)
+		if ok && object != target {
+			b.addRequirement(ValidityRequirement{
+				Object: object, State: ValidityRequirementPresent,
+				Condition: ValidityConditionNone,
+			})
+		}
+	case privacy.KindColumn:
+		if !referencedColumns[pos] {
+			return
+		}
+		object, ok := b.objectAt(pos)
+		if ok {
+			b.addRequirement(ValidityRequirement{
+				Object: object, State: ValidityRequirementPresent,
+				Condition: ValidityConditionNone,
+			})
+		}
+	case privacy.KindIndex:
+		if role.relation == RelationDefine {
+			return
+		}
+		object, ok := b.objectAt(pos)
+		if ok {
+			b.addRequirement(ValidityRequirement{
+				Object: object, State: ValidityRequirementPresent,
+				Condition: ValidityConditionNone,
+			})
 		}
 	}
 }
@@ -235,120 +272,17 @@ func (b *validityBuilder) parseAlterAction(
 	}
 	switch b.toks[first].Text {
 	case "add":
-		p := first + 1
-		skipWords(b.toks, &p, end, "column")
-		condition := conditionFromSpan(b.toks, p, end)
-		if columns := b.rolePositions(p, end, privacy.KindColumn, RelationDefine); len(columns) > 0 {
-			object, ok := b.objectAt(columns[0])
-			if !ok {
-				b.invalidate("unmapped_add_column")
-				return nil
-			}
-			b.addRequirement(ValidityRequirement{
-				Object: object, State: ValidityRequirementAbsent, Condition: condition,
-			})
-			b.out.Effects = append(b.out.Effects, ValidityEffect{
-				Action: ValidityEffectCreate, Object: object, Condition: condition,
-			})
-			b.addObjectRequirements(p, end, true)
-			return nil
-		}
-		skipWords(b.toks, &p, end, "index", "key")
-		condition = conditionFromSpan(b.toks, p, end)
-		if indexes := b.rolePositions(first+1, end, privacy.KindIndex, RelationDefine); len(indexes) > 0 {
-			object, ok := b.objectAt(indexes[0])
-			if !ok {
-				b.invalidate("unmapped_add_index")
-				return nil
-			}
-			b.addRequirement(ValidityRequirement{
-				Object: object, State: ValidityRequirementAbsent, Condition: condition,
-			})
-			b.out.Effects = append(b.out.Effects, ValidityEffect{
-				Action: ValidityEffectCreate, Object: object, Condition: condition,
-			})
-			b.addObjectRequirements(first+1, end, true)
-			return nil
-		}
-		if hasAnyWord(b.toks, first+1, end, "primary", "unique", "foreign", "check", "constraint") {
-			b.invalidate("unsupported_alter_constraint")
-			return nil
-		}
-		b.invalidate("unsupported_add_action")
+		b.parseAlterAdd(first, end)
 	case "drop":
-		p := first + 1
-		skipWords(b.toks, &p, end, "column")
-		condition := conditionFromSpan(b.toks, p, end)
-		if indexes := b.rolePositions(p, end, privacy.KindIndex, RelationTarget); len(indexes) > 0 {
-			object, ok := b.objectAt(indexes[0])
-			if !ok {
-				b.invalidate("unmapped_drop_index")
-				return nil
-			}
-			b.addRequirement(ValidityRequirement{
-				Object: object, State: ValidityRequirementPresent, Condition: condition,
-			})
-			b.out.Effects = append(b.out.Effects, ValidityEffect{
-				Action: ValidityEffectDrop, Object: object, Condition: condition,
-			})
-			return nil
-		}
-		p = first + 1
-		skipWords(b.toks, &p, end, "column")
-		condition = conditionFromSpan(b.toks, p, end)
-		if columns := b.rolePositions(p, end, privacy.KindColumn, RelationTarget); len(columns) > 0 {
-			object, ok := b.objectAt(columns[0])
-			if !ok {
-				b.invalidate("unmapped_drop_column")
-				return nil
-			}
-			b.addRequirement(ValidityRequirement{
-				Object: object, State: ValidityRequirementPresent, Condition: condition,
-			})
-			b.out.Effects = append(b.out.Effects, ValidityEffect{
-				Action: ValidityEffectDrop, Object: object, Condition: condition,
-			})
-			return nil
-		}
-		if hasAnyWord(b.toks, p, end, "primary", "foreign", "constraint", "check") {
-			b.invalidate("unsupported_alter_constraint")
-			return nil
-		}
-		b.invalidate("unsupported_drop_action")
+		b.parseAlterDrop(first, end)
 	case "rename":
 		return b.parseAlterRename(table, first+1, end)
 	case "modify":
-		columns := b.rolePositions(first+1, end, privacy.KindColumn, RelationTarget)
-		if len(columns) == 0 {
-			b.invalidate("unsupported_modify_action")
-			return nil
-		}
-		object, ok := b.objectAt(columns[0])
-		if !ok {
-			b.invalidate("unmapped_modify_column")
-			return nil
-		}
-		b.addRequirement(ValidityRequirement{
-			Object: object, State: ValidityRequirementPresent,
-			Condition: ValidityConditionNone,
-		})
+		b.addAlterColumnRequirement(first+1, end, RelationTarget, "unsupported_modify_action", "unmapped_modify_column")
 	case "change":
 		b.invalidate("unsupported_change_action")
 	case "alter":
-		columns := b.rolePositions(first+1, end, privacy.KindColumn, "")
-		if len(columns) == 0 {
-			b.invalidate("unsupported_alter_column_action")
-			return nil
-		}
-		object, ok := b.objectAt(columns[0])
-		if !ok {
-			b.invalidate("unmapped_alter_column")
-			return nil
-		}
-		b.addRequirement(ValidityRequirement{
-			Object: object, State: ValidityRequirementPresent,
-			Condition: ValidityConditionNone,
-		})
+		b.addAlterColumnRequirement(first+1, end, "", "unsupported_alter_column_action", "unmapped_alter_column")
 	case "convert", "enable", "disable", "validate", "owner", "cluster",
 		"set", "attach", "detach", "replica":
 		b.addObjectRequirements(first+1, end, true)
@@ -356,4 +290,97 @@ func (b *validityBuilder) parseAlterAction(
 		b.invalidate("unsupported_alter_action")
 	}
 	return nil
+}
+
+func (b *validityBuilder) parseAlterAdd(first, end int) {
+	p := first + 1
+	skipWords(b.toks, &p, end, "column")
+	condition := conditionFromSpan(b.toks, p, end)
+	if columns := b.rolePositions(p, end, privacy.KindColumn, RelationDefine); len(columns) > 0 {
+		b.addAbsentObject(columns[0], condition, p, end, "unmapped_add_column")
+		return
+	}
+	skipWords(b.toks, &p, end, "index", "key")
+	condition = conditionFromSpan(b.toks, p, end)
+	if indexes := b.rolePositions(first+1, end, privacy.KindIndex, RelationDefine); len(indexes) > 0 {
+		b.addAbsentObject(indexes[0], condition, first+1, end, "unmapped_add_index")
+		return
+	}
+	if hasAnyWord(b.toks, first+1, end, "primary", "unique", "foreign", "check", "constraint") {
+		b.invalidate("unsupported_alter_constraint")
+		return
+	}
+	b.invalidate("unsupported_add_action")
+}
+
+func (b *validityBuilder) addAbsentObject(pos int, condition ValidityCondition, start, end int, unmapped string) {
+	object, ok := b.objectAt(pos)
+	if !ok {
+		b.invalidate(unmapped)
+		return
+	}
+	b.addRequirement(ValidityRequirement{
+		Object: object, State: ValidityRequirementAbsent, Condition: condition,
+	})
+	b.out.Effects = append(b.out.Effects, ValidityEffect{
+		Action: ValidityEffectCreate, Object: object, Condition: condition,
+	})
+	b.addObjectRequirements(start, end, true)
+}
+
+func (b *validityBuilder) parseAlterDrop(first, end int) {
+	p := first + 1
+	skipWords(b.toks, &p, end, "column")
+	condition := conditionFromSpan(b.toks, p, end)
+	if indexes := b.rolePositions(p, end, privacy.KindIndex, RelationTarget); len(indexes) > 0 {
+		b.dropObject(indexes[0], condition, "unmapped_drop_index")
+		return
+	}
+	p = first + 1
+	skipWords(b.toks, &p, end, "column")
+	condition = conditionFromSpan(b.toks, p, end)
+	if columns := b.rolePositions(p, end, privacy.KindColumn, RelationTarget); len(columns) > 0 {
+		b.dropObject(columns[0], condition, "unmapped_drop_column")
+		return
+	}
+	if hasAnyWord(b.toks, p, end, "primary", "foreign", "constraint", "check") {
+		b.invalidate("unsupported_alter_constraint")
+		return
+	}
+	b.invalidate("unsupported_drop_action")
+}
+
+func (b *validityBuilder) dropObject(pos int, condition ValidityCondition, unmapped string) {
+	object, ok := b.objectAt(pos)
+	if !ok {
+		b.invalidate(unmapped)
+		return
+	}
+	b.addRequirement(ValidityRequirement{
+		Object: object, State: ValidityRequirementPresent, Condition: condition,
+	})
+	b.out.Effects = append(b.out.Effects, ValidityEffect{
+		Action: ValidityEffectDrop, Object: object, Condition: condition,
+	})
+}
+
+func (b *validityBuilder) addAlterColumnRequirement(
+	start, end int,
+	relation Relation,
+	missingAction, unmappedAction string,
+) {
+	columns := b.rolePositions(start, end, privacy.KindColumn, relation)
+	if len(columns) == 0 {
+		b.invalidate(missingAction)
+		return
+	}
+	object, ok := b.objectAt(columns[0])
+	if !ok {
+		b.invalidate(unmappedAction)
+		return
+	}
+	b.addRequirement(ValidityRequirement{
+		Object: object, State: ValidityRequirementPresent,
+		Condition: ValidityConditionNone,
+	})
 }

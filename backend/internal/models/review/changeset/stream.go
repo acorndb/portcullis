@@ -105,70 +105,12 @@ func Stream(ctx context.Context, r io.Reader,
 		}
 		if done {
 			if counter.total > int64(limits.MaxInputBytes) {
-				return nil, &fingerprint.Failure{
-					Code:   fingerprint.ErrNameBatchTooLarge,
-					Detail: fmt.Sprintf("input exceeds %d bytes", limits.MaxInputBytes),
-				}
+				return nil, inputTooLargeFailure(limits)
 			}
 			break
 		}
-		batch.StatementCount++
-		batch.TotalBytes += int64(len(stmt.SQL))
-		if counter.total > int64(limits.MaxInputBytes) {
-			return nil, &fingerprint.Failure{
-				Code:   fingerprint.ErrNameBatchTooLarge,
-				Detail: fmt.Sprintf("input exceeds %d bytes", limits.MaxInputBytes),
-			}
-		}
-		if batch.StatementCount > limits.MaxStatements {
-			return nil, &fingerprint.Failure{
-				Code:   fingerprint.ErrNameBatchTooLarge,
-				Detail: fmt.Sprintf("statement count exceeds %d", limits.MaxStatements),
-			}
-		}
-		res, err := engine.Analyze(profile, stmt.SQL, mapper)
-		if err != nil {
-			if f, ok := err.(*fingerprint.Failure); ok {
-				return nil, &fingerprint.Failure{
-					Code:   f.Code,
-					Detail: fmt.Sprintf("statement %d (offset %d): %s", stmt.Index, stmt.Offset, f.Detail),
-				}
-			}
+		if err := ingestStatement(stmt, counter, engine, profile, mapper, limits, batch, groups); err != nil {
 			return nil, err
-		}
-		groupKey := res.AlgorithmVersion + "\x00" + res.FingerprintKeyID + "\x00" + res.DialectProfile + "\x00" + res.CanonicalFingerprintHMAC
-		g, exists := groups[groupKey]
-		if !exists {
-			if len(groups) >= limits.MaxUniqueFingerprints {
-				return nil, &fingerprint.Failure{
-					Code:   fingerprint.ErrNameTooManyFprints,
-					Detail: fmt.Sprintf("unique fingerprints exceed %d", limits.MaxUniqueFingerprints),
-				}
-			}
-			g = &Group{
-				CanonicalHMAC:        res.CanonicalFingerprintHMAC,
-				FirstIndex:           stmt.Index,
-				MinParams:            res.ParameterCount,
-				MaxParams:            res.ParameterCount,
-				LiteralTypeCountsAgg: map[string]int{},
-			}
-			groups[groupKey] = g
-			batch.Groups = append(batch.Groups, g)
-		}
-		absorb(g, stmt, res)
-		if !slices.Contains(g.DialectFingerprintHMACs, res.DialectFingerprintHMAC) {
-			g.DialectFingerprintHMACs = append(g.DialectFingerprintHMACs, res.DialectFingerprintHMAC)
-		}
-		if res.Quality != fingerprint.QualityExact || len(res.Warnings) > 0 {
-			batch.ExceptionalCount++
-			if len(batch.Exceptional) < limits.MaxExceptionalRefs {
-				batch.Exceptional = append(batch.Exceptional, Exceptional{
-					Sample: Sample{Index: stmt.Index, Offset: stmt.Offset, ByteLen: res.ByteLen,
-						ExecutionShapeHMAC: res.ExecutionShapeHMAC, ParameterCount: res.ParameterCount,
-						Quality: res.Quality},
-					Reason: exceptionalReason(res),
-				})
-			}
 		}
 	}
 	batch.UniqueFingerprintCount = len(groups)
@@ -184,6 +126,95 @@ func Stream(ctx context.Context, r io.Reader,
 		}
 	}
 	return batch, nil
+}
+
+func inputTooLargeFailure(limits Limits) error {
+	return &fingerprint.Failure{
+		Code:   fingerprint.ErrNameBatchTooLarge,
+		Detail: fmt.Sprintf("input exceeds %d bytes", limits.MaxInputBytes),
+	}
+}
+
+// ingestStatement enforces batch limits, analyzes stmt, and folds the result into batch and groups.
+func ingestStatement(stmt Statement, counter *countingReader, engine *fingerprint.Engine,
+	profile fingerprint.Profile, mapper *privacy.RunMapper, limits Limits,
+	batch *Batch, groups map[string]*Group) error {
+	batch.StatementCount++
+	batch.TotalBytes += int64(len(stmt.SQL))
+	if counter.total > int64(limits.MaxInputBytes) {
+		return inputTooLargeFailure(limits)
+	}
+	if batch.StatementCount > limits.MaxStatements {
+		return &fingerprint.Failure{
+			Code:   fingerprint.ErrNameBatchTooLarge,
+			Detail: fmt.Sprintf("statement count exceeds %d", limits.MaxStatements),
+		}
+	}
+	res, err := engine.Analyze(profile, stmt.SQL, mapper)
+	if err != nil {
+		return wrapStatementError(stmt, err)
+	}
+	g, err := groupForResult(res, stmt, batch, groups, limits)
+	if err != nil {
+		return err
+	}
+	absorb(g, stmt, res)
+	if !slices.Contains(g.DialectFingerprintHMACs, res.DialectFingerprintHMAC) {
+		g.DialectFingerprintHMACs = append(g.DialectFingerprintHMACs, res.DialectFingerprintHMAC)
+	}
+	recordExceptional(batch, stmt, res, limits)
+	return nil
+}
+
+func wrapStatementError(stmt Statement, err error) error {
+	f, ok := err.(*fingerprint.Failure)
+	if !ok {
+		return err
+	}
+	return &fingerprint.Failure{
+		Code:   f.Code,
+		Detail: fmt.Sprintf("statement %d (offset %d): %s", stmt.Index, stmt.Offset, f.Detail),
+	}
+}
+
+func groupForResult(res fingerprint.Result, stmt Statement, batch *Batch,
+	groups map[string]*Group, limits Limits) (*Group, error) {
+	groupKey := res.AlgorithmVersion + "\x00" + res.FingerprintKeyID + "\x00" + res.DialectProfile + "\x00" + res.CanonicalFingerprintHMAC
+	if g, exists := groups[groupKey]; exists {
+		return g, nil
+	}
+	if len(groups) >= limits.MaxUniqueFingerprints {
+		return nil, &fingerprint.Failure{
+			Code:   fingerprint.ErrNameTooManyFprints,
+			Detail: fmt.Sprintf("unique fingerprints exceed %d", limits.MaxUniqueFingerprints),
+		}
+	}
+	g := &Group{
+		CanonicalHMAC:        res.CanonicalFingerprintHMAC,
+		FirstIndex:           stmt.Index,
+		MinParams:            res.ParameterCount,
+		MaxParams:            res.ParameterCount,
+		LiteralTypeCountsAgg: map[string]int{},
+	}
+	groups[groupKey] = g
+	batch.Groups = append(batch.Groups, g)
+	return g, nil
+}
+
+func recordExceptional(batch *Batch, stmt Statement, res fingerprint.Result, limits Limits) {
+	if res.Quality == fingerprint.QualityExact && len(res.Warnings) == 0 {
+		return
+	}
+	batch.ExceptionalCount++
+	if len(batch.Exceptional) >= limits.MaxExceptionalRefs {
+		return
+	}
+	batch.Exceptional = append(batch.Exceptional, Exceptional{
+		Sample: Sample{Index: stmt.Index, Offset: stmt.Offset, ByteLen: res.ByteLen,
+			ExecutionShapeHMAC: res.ExecutionShapeHMAC, ParameterCount: res.ParameterCount,
+			Quality: res.Quality},
+		Reason: exceptionalReason(res),
+	})
 }
 
 // absorb merges a statement analysis result into its Group and maintains up to 3 samples (first, extreme, last).
