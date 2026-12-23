@@ -3,14 +3,15 @@ import { Link, useSearchParams } from "react-router";
 import { useTranslation } from "react-i18next";
 import { useQueryClient } from "@tanstack/react-query";
 import { Download, Loader2, Play, Sparkles, Wand2, Terminal } from "lucide-react";
-import type { DatabaseSummary, QuerySchema } from "@/api/generated/client-v1/schemas";
+import type { DatabaseSummary, QueryResultPage, QuerySchema } from "@/api/generated/client-v1/schemas";
 import { ResultGrid, type ResultTabState } from "@/features/query/result-grid";
+import { buildResultTabLabels, splitSqlStatements } from "@/features/query/query-sql-utils";
 import {
   parseResultRows,
   useDatabaseSchemas,
   useDatabaseTables,
   useQueryTableDetail,
-  useExecuteQuery,
+  useExecuteQueryBatch,
   useFetchQueryPage,
   useQueryConsoleDatabases,
   useQueryExecutionHistory,
@@ -26,6 +27,9 @@ import { NativeSelect } from "@/shared/components/native-select";
 import { PageHeader, PageLayout } from "@/shared/components/page-layout";
 import { Button } from "@/shared/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/shared/components/ui/card";
+import { Tabs, TabsList, TabsTrigger } from "@/shared/components/ui/tabs";
+import { TransitionPanel } from "@/shared/components/ui/transition-panel";
+import { MAX_BATCH_STATEMENTS } from "@/shared/lib/sql-highlight";
 import { formatSql } from "@/shared/lib/sql-format";
 import { formatTimestamp } from "@/shared/lib/timezones";
 
@@ -43,6 +47,52 @@ const DEFAULT_SQL = [
   "order by o.created_at desc",
   "limit 100;",
 ].join("\n");
+
+function resultTabOf(page: QueryResultPage, title: string | undefined): ResultTabState {
+  return {
+    executionId: page.execution_id,
+    title,
+    columns: page.columns,
+    rows: parseResultRows(page),
+    nextCursor: page.page.next_cursor ?? null,
+    elapsedMs: page.elapsed_ms,
+    exhausted: !page.page.has_more,
+  };
+}
+
+function ResultPanel({
+  tab,
+  continuationError,
+  loading,
+  onLoadMore,
+}: {
+  tab: ResultTabState;
+  continuationError: string | null;
+  loading: boolean;
+  onLoadMore: (executionId: number) => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <div className="flex flex-col gap-2">
+      <ResultGrid tab={tab} continuationError={continuationError} />
+      {!tab.exhausted && tab.nextCursor !== null && (
+        <div className="flex justify-center">
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => {
+              onLoadMore(tab.executionId);
+            }}
+            disabled={loading}
+          >
+            {loading ? <Loader2 className="size-3.5 animate-spin" aria-hidden="true" /> : null}
+            {t("dbFirst.query.loadMore")}
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+}
 
 /** MySQL defaults to the datasource database; PostgreSQL prefers the public schema. */
 function defaultSchema(database: DatabaseSummary | null, schemas: QuerySchema[]): string {
@@ -75,7 +125,9 @@ export default function QueryConsolePage() {
   // Programmatic drafts (table pick, format) reach the Monaco model through
   // loadValue; plain value changes only seed the editor at mount.
   const [sqlLoad, setSqlLoad] = useState<{ text: string; nonce: number } | null>(null);
-  const [result, setResult] = useState<ResultTabState | null>(null);
+  const [tabs, setTabs] = useState<ResultTabState[]>([]);
+  const [activeTabId, setActiveTabId] = useState<number | null>(null);
+  const [continuationErrors, setContinuationErrors] = useState<Record<number, string | null>>({});
 
   const schemasQuery = useDatabaseSchemas(databaseId, database !== null);
   const schemas = schemasQuery.data ?? [];
@@ -89,7 +141,7 @@ export default function QueryConsolePage() {
   const historyQuery = useQueryExecutionHistory(databaseId, database !== null);
   const history = historyQuery.data ?? [];
 
-  const execute = useExecuteQuery(databaseId);
+  const execute = useExecuteQueryBatch(databaseId);
   const fetchPage = useFetchQueryPage();
 
   const treeTables: ConsoleTable[] = tables.map((table) => ({
@@ -133,20 +185,26 @@ export default function QueryConsolePage() {
     }
   };
 
+  const clearResults = () => {
+    setTabs([]);
+    setActiveTabId(null);
+    setContinuationErrors({});
+  };
+
   const selectDatabase = (nextId: number) => {
     const updated = new URLSearchParams(params);
     updated.set("database", String(nextId));
     updated.delete("table");
     setSchemaOverride("");
     setActiveTable(null);
-    setResult(null);
+    clearResults();
     setParams(updated, { replace: true });
   };
 
   const selectSchema = (nextSchema: string) => {
     setSchemaOverride(nextSchema);
     setActiveTable(null);
-    setResult(null);
+    clearResults();
   };
 
   const run = () => {
@@ -154,18 +212,21 @@ export default function QueryConsolePage() {
       toast.error(t("dbFirst.query.noSchema"));
       return;
     }
+    const parsed = splitSqlStatements(sql);
+    const statements =
+      parsed.length > 1 && parsed.length <= MAX_BATCH_STATEMENTS ? parsed : [sql];
+    const labels = buildResultTabLabels(
+      statements.map((statement) => ({ sql: statement, schemaName: schema })),
+      (index) => t("query.result.tabTitle", { index: index + 1 }),
+    );
     execute.mutate(
-      { schemaName: schema, sql },
+      { schemaName: schema, statements },
       {
-        onSuccess: (page) => {
-          setResult({
-            executionId: page.execution_id,
-            columns: page.columns,
-            rows: parseResultRows(page),
-            nextCursor: page.page.next_cursor ?? null,
-            elapsedMs: page.elapsed_ms,
-            exhausted: !page.page.has_more,
-          });
+        onSuccess: (pages) => {
+          const nextTabs = pages.map((page, index) => resultTabOf(page, labels[index]));
+          setTabs(nextTabs);
+          setActiveTabId(nextTabs[0]?.executionId ?? null);
+          setContinuationErrors({});
           void queryClient.invalidateQueries({ queryKey: ["v1", "query", "history", databaseId] });
         },
         onError: (error) => {
@@ -175,29 +236,38 @@ export default function QueryConsolePage() {
     );
   };
 
-  const loadMore = () => {
-    if (result === null || result.nextCursor === null) return;
+  const loadMore = (executionId: number) => {
+    const target = tabs.find((tab) => tab.executionId === executionId);
+    if (target === undefined || target.nextCursor === null) return;
     fetchPage.mutate(
-      { databaseId, executionId: result.executionId, cursor: result.nextCursor },
+      { databaseId, executionId, cursor: target.nextCursor },
       {
         onSuccess: (page) => {
-          setResult((current) =>
-            current === null
-              ? current
-              : {
-                  ...current,
-                  rows: [...current.rows, ...parseResultRows(page)],
-                  nextCursor: page.page.next_cursor ?? null,
-                  exhausted: !page.page.has_more,
-                },
+          setTabs((current) =>
+            current.map((tab) =>
+              tab.executionId === executionId
+                ? {
+                    ...tab,
+                    rows: [...tab.rows, ...parseResultRows(page)],
+                    nextCursor: page.page.next_cursor ?? null,
+                    exhausted: !page.page.has_more,
+                  }
+                : tab,
+            ),
           );
+          setContinuationErrors((current) => ({ ...current, [executionId]: null }));
         },
         onError: (error) => {
-          toast.error(describeErrorText(describeError(error, "fetchQueryPage")));
+          setContinuationErrors((current) => ({
+            ...current,
+            [executionId]: describeErrorText(describeError(error, "fetchQueryPage")),
+          }));
         },
       },
     );
   };
+
+  const totalElapsedMs = tabs.reduce((sum, tab) => sum + (tab.elapsedMs ?? 0), 0);
 
   return (
     <PageLayout data-testid="query-console-page">
@@ -323,39 +393,60 @@ export default function QueryConsolePage() {
 
           <Card>
             <CardHeader className="flex flex-row items-center justify-between">
-              <CardTitle className="text-sm">
-                {t("dbFirst.query.result")} {result !== null ? `(${String(result.rows.length)})` : ""}
-              </CardTitle>
-              {result !== null && (
+              <CardTitle className="text-sm">{t("dbFirst.query.result")}</CardTitle>
+              {tabs.length > 0 && (
                 <span className="text-muted-foreground text-xs">
-                  {t("dbFirst.query.resultSucceeded", { elapsed: result.elapsedMs ?? 0 })}
+                  {t("dbFirst.query.resultSucceeded", { elapsed: totalElapsedMs })}
                 </span>
               )}
             </CardHeader>
             <CardContent>
-              {result === null ? (
+              {tabs.length === 0 ? (
                 <p className="text-muted-foreground text-sm">{t("dbFirst.query.resultEmpty")}</p>
+              ) : tabs.length === 1 && tabs[0] !== undefined ? (
+                <ResultPanel
+                  tab={tabs[0]}
+                  continuationError={continuationErrors[tabs[0].executionId] ?? null}
+                  loading={fetchPage.isPending}
+                  onLoadMore={loadMore}
+                />
               ) : (
-                <div className="flex flex-col gap-2">
-                  <ResultGrid
-                    tab={result}
-                    continuationError={
-                      fetchPage.error === null
-                        ? null
-                        : describeErrorText(describeError(fetchPage.error, "fetchQueryPage"))
-                    }
-                  />
-                  {!result.exhausted && result.nextCursor !== null && (
-                    <div className="flex justify-center">
-                      <Button size="sm" variant="outline" onClick={loadMore} disabled={fetchPage.isPending}>
-                        {fetchPage.isPending ? (
-                          <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
-                        ) : null}
-                        {t("dbFirst.query.loadMore")}
-                      </Button>
-                    </div>
-                  )}
-                </div>
+                <Tabs
+                  value={activeTabId === null ? "" : String(activeTabId)}
+                  onValueChange={(value) => {
+                    setActiveTabId(Number(value));
+                  }}
+                  className="gap-3"
+                >
+                  <TabsList className="-my-1 w-full justify-start overflow-x-auto overflow-y-hidden py-1">
+                    {tabs.map((tab, index) => (
+                      <TabsTrigger
+                        key={tab.executionId}
+                        value={String(tab.executionId)}
+                        className="font-mono text-xs"
+                      >
+                        {tab.title ?? t("query.result.tabTitle", { index: index + 1 })}
+                      </TabsTrigger>
+                    ))}
+                  </TabsList>
+                  <TransitionPanel
+                    activeIndex={Math.max(
+                      0,
+                      tabs.findIndex((tab) => tab.executionId === activeTabId),
+                    )}
+                  >
+                    {tabs.map((tab) => (
+                      <div key={tab.executionId}>
+                        <ResultPanel
+                          tab={tab}
+                          continuationError={continuationErrors[tab.executionId] ?? null}
+                          loading={fetchPage.isPending}
+                          onLoadMore={loadMore}
+                        />
+                      </div>
+                    ))}
+                  </TransitionPanel>
+                </Tabs>
               )}
             </CardContent>
           </Card>

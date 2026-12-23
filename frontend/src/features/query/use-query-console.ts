@@ -84,17 +84,21 @@ export function useQueryTableDetail(
   });
 }
 
-export function useExecuteQuery(databaseId: number) {
+export function useExecuteQueryBatch(databaseId: number) {
   return useMutation({
-    mutationFn: async (input: { schemaName: string; sql: string }) => {
-      const result = await unwrapV1<QueryResultPage>(
-        executeQuery(databaseId, {
-          schema_name: input.schemaName,
-          sql: input.sql,
-          page_size: 100,
-        }),
-      );
-      return result;
+    mutationFn: async (input: { schemaName: string; statements: string[] }) => {
+      const pages: QueryResultPage[] = [];
+      for (const statement of input.statements) {
+        const page = await unwrapV1<QueryResultPage>(
+          executeQuery(databaseId, {
+            schema_name: input.schemaName,
+            sql: statement,
+            page_size: 100,
+          }),
+        );
+        pages.push(page);
+      }
+      return pages;
     },
   });
 }

@@ -20,6 +20,7 @@ const consoleFixtures = vi.hoisted(() => ({
   ],
   schemas: [{ name: "demo_shop" }],
   tableSchemas: [] as string[],
+  executeCalls: [] as Array<{ schemaName: string; statements: string[] }>,
 }));
 
 beforeEach(() => {
@@ -34,6 +35,7 @@ beforeEach(() => {
   ];
   consoleFixtures.schemas = [{ name: "demo_shop" }];
   consoleFixtures.tableSchemas = [];
+  consoleFixtures.executeCalls = [];
   toastError.mockClear();
 });
 
@@ -140,9 +142,29 @@ vi.mock("@/features/query/use-query-console", () => ({
     error: null,
   }),
   useQueryExecutionHistory: () => ({ data: [], error: null }),
-  useExecuteQuery: () => ({ mutate: vi.fn(), isPending: false }),
-  useFetchQueryPage: () => ({ mutate: vi.fn(), isPending: false, error: null }),
-  parseResultRows: () => [],
+  useExecuteQueryBatch: () => ({
+    mutate: (
+      input: { schemaName: string; statements: string[] },
+      options?: { onSuccess?: (pages: unknown[]) => void },
+    ) => {
+      consoleFixtures.executeCalls.push(input);
+      const pages = input.statements.map((_, index) => ({
+        execution_id: index + 1,
+        columns: [{ name: `col_${String(index + 1)}`, type: "string" }],
+        rows_json: JSON.stringify([[`row_${String(index + 1)}`]]),
+        page: { next_cursor: null, has_more: false },
+        elapsed_ms: 5,
+      }));
+      options?.onSuccess?.(pages);
+    },
+    isPending: false,
+  }),
+  useFetchQueryPage: () => ({ mutate: vi.fn(), isPending: false }),
+  parseResultRows: (page: { rows_json?: string } | undefined): unknown[][] => {
+    if (page?.rows_json === undefined || page.rows_json === "") return [];
+    const parsed: unknown = JSON.parse(page.rows_json);
+    return Array.isArray(parsed) ? (parsed as unknown[][]) : [];
+  },
 }));
 
 function renderConsole(): void {
@@ -267,5 +289,46 @@ describe("database-first SQL console editor", () => {
     });
     expect(schemaSelect).toHaveValue("public");
     expect(consoleFixtures.tableSchemas).toContain("public");
+  });
+
+  it("executes each statement separately and renders a tab per result", async () => {
+    renderConsole();
+    const editor = await screen.findByTestId("query-sql-editor");
+    await userEvent.clear(editor);
+    await userEvent.type(
+      editor,
+      "select * from demo_shop.products limit 1; select * from demo_shop.orders limit 1; select * from demo_shop.products limit 2",
+    );
+
+    await userEvent.click(screen.getByRole("button", { name: i18next.t("dbFirst.query.run") }));
+
+    expect(consoleFixtures.executeCalls).toHaveLength(1);
+    expect(consoleFixtures.executeCalls[0]?.statements).toEqual([
+      "select * from demo_shop.products limit 1",
+      "select * from demo_shop.orders limit 1",
+      "select * from demo_shop.products limit 2",
+    ]);
+    expect(screen.getByRole("tab", { name: "demo_shop.products" })).toBeVisible();
+    expect(screen.getByRole("tab", { name: "demo_shop.orders" })).toBeVisible();
+    expect(screen.getByRole("tab", { name: "demo_shop.products 2" })).toBeVisible();
+    expect(screen.getByTestId("query-result-table-1")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("tab", { name: "demo_shop.orders" }));
+    expect(screen.getByTestId("query-result-table-2")).toBeInTheDocument();
+  });
+
+  it("renders no result tab strip for a single statement", async () => {
+    renderConsole();
+    const editor = await screen.findByTestId("query-sql-editor");
+    await userEvent.clear(editor);
+    await userEvent.type(editor, "select * from demo_shop.products");
+
+    await userEvent.click(screen.getByRole("button", { name: i18next.t("dbFirst.query.run") }));
+
+    expect(consoleFixtures.executeCalls[0]?.statements).toEqual([
+      "select * from demo_shop.products",
+    ]);
+    expect(screen.queryByRole("tab")).not.toBeInTheDocument();
+    expect(screen.getByTestId("query-result-table-1")).toBeInTheDocument();
   });
 });
