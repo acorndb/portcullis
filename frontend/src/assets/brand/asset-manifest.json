@@ -5,17 +5,17 @@
     {
       "path": "public/favicon.ico",
       "role": "browser favicon",
-      "source": "gemini-next@c00ed5d public/favicon.ico",
-      "sha256": "db74ab0b78338c1f778f8398c45f4103c99aea0e845a3118a7750b4eeafd3445",
-      "bytes": 4286,
+      "source": "Portcullis gatehouse brand mark (public/favicon.ico)",
+      "sha256": "431ab024aa5074fed4d2feca751f3b207c5307eca84b95a55bb3543859cfafdd",
+      "bytes": 1353,
       "license": "Portcullis project brand asset (AGPL-3.0-or-later repository, owner Henry Yee)"
     },
     {
       "path": "public/icon.png",
       "role": "application icon",
-      "source": "gemini-next@c00ed5d public/icon.png",
-      "sha256": "f93b94d1283dbc80709e82227435cefb9ceaaa9f1640e11f7c8b13621f7a7df5",
-      "bytes": 6986,
+      "source": "Portcullis gatehouse brand mark (public/icon.png)",
+      "sha256": "18b392120735c0c6d14f5d82c664e758e1be4078c088a188b30421f5a69c87e5",
+      "bytes": 12578,
       "license": "Portcullis project brand asset (AGPL-3.0-or-later repository, owner Henry Yee)"
     },
     {

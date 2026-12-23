@@ -1,0 +1,261 @@
+{
+  "generated_by": "pnpm check:mock-routes (scripts/generate-mock-routes.mjs)",
+  "routes": [
+    {
+      "method": "GET",
+      "path": "/api/v1/admin/databases"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/admin/databases"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/admin/databases/:datasourceId"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/admin/databases/:datasourceId"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/admin/databases/:datasourceId"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/admin/databases/:datasourceId/capabilities"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/admin/databases/:datasourceId/connection-tests"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/admin/identity-providers"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/admin/identity-providers"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/admin/identity-providers/:providerId"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/admin/identity-providers/:providerId"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/admin/identity-providers/:providerId"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/admin/identity-providers/:providerId/connection-tests"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/admin/settings/:namespace"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/admin/settings/:namespace"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/admin/settings/:namespace/impact-assessments"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/admin/settings/:namespace/revisions"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/admin/settings/:namespace/schema"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/admin/users"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/admin/users"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/admin/users/:userId"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/v1/admin/users/:userId"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/admin/users/:userId/deletion-impact"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/admin/users/:userId/password"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/ai-assistant/sessions"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/ai-assistant/sessions"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/ai-assistant/sessions/:sessionId"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/ai-assistant/sessions/:sessionId"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/ai-assistant/sessions/:sessionId/drafts/:draftId/order-submissions"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/ai-assistant/sessions/:sessionId/drafts/:draftId/prechecks"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/ai-assistant/sessions/:sessionId/messages"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/ai-assistant/sessions/:sessionId/messages/:messageId/cancellation"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/announcements"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/announcements"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/announcements/current"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/announcements/publication"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/audit-events"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/auth/ldap/login"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/auth/login"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/auth/logout"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/auth/oidc/:providerKey/callback"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/auth/oidc/:providerKey/start"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/auth/providers"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/auth/register"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/databases"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/databases/:databaseId"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/databases/:databaseId/members"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/databases/:databaseId/members"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/databases/:databaseId/members/:userId"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/databases/:databaseId/tables"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/home"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/tasks/:taskId"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/users/me"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/users/me/password"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/work-order/prechecks"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/work-order/summary"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/work-orders"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/work-orders"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/work-orders/:workOrderId"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/work-orders/:workOrderId"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/work-orders/:workOrderId"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/work-orders/:workOrderId/approval"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/work-orders/:workOrderId/precheck-results"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/work-orders/:workOrderId/submission"
+    }
+  ]
+}

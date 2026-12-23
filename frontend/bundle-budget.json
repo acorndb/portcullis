@@ -1,0 +1,6 @@
+{
+  "generated_by": "pnpm check:bundle (scripts/check-bundle-budget.mjs)",
+  "js_gzip_bytes": 1576312,
+  "css_gzip_bytes": 48508,
+  "total_gzip_bytes": 1624820
+}
