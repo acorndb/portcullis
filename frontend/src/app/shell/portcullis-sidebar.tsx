@@ -22,8 +22,8 @@ import { BrandLogo } from "./brand-logo";
 
 const COLLAPSED_GROUPS_KEY = "portcullis.nav.collapsed.groups";
 const TOP_LEVEL_ITEM_CLASS =
-  "h-9 gap-2 px-2 text-[13px] font-medium text-sidebar-foreground group-data-[collapsible=icon]:size-8! group-data-[collapsible=icon]:p-2!";
-const CHILD_ITEM_CLASS = "h-8 pr-2 pl-8 text-xs font-normal text-sidebar-foreground/75";
+  "h-9 gap-2 px-2 text-sm font-semibold text-sidebar-foreground group-data-[collapsible=icon]:size-8! group-data-[collapsible=icon]:p-2!";
+const CHILD_ITEM_CLASS = "h-8 pr-2 pl-8 text-[13px] font-medium text-sidebar-foreground/85";
 
 /** Collapsed-group state survives reloads; unavailable storage degrades to session-only. */
 function readCollapsedGroups(): Record<string, boolean> {
@@ -101,7 +101,7 @@ function SidebarGroupSection({ group }: { group: NavGroup }) {
             type="button"
             onClick={toggle}
             aria-expanded={!collapsed}
-            className="hover:bg-sidebar-accent hover:text-sidebar-accent-foreground flex h-full w-full items-center gap-2 rounded-md px-2 text-left text-[13px] font-medium"
+            className="hover:bg-sidebar-accent hover:text-sidebar-accent-foreground flex h-full w-full items-center gap-2 rounded-md px-2 text-left text-sm font-semibold"
           >
             {group.icon === undefined ? null : (
               <group.icon className="size-4 shrink-0" aria-hidden="true" />
