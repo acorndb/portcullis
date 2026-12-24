@@ -313,12 +313,12 @@ describe("database-first SQL console editor", () => {
       "select * from demo_shop.orders limit 1",
       "select * from demo_shop.products limit 2",
     ]);
-    expect(screen.getByRole("tab", { name: "demo_shop.products" })).toBeVisible();
-    expect(screen.getByRole("tab", { name: "demo_shop.orders" })).toBeVisible();
-    expect(screen.getByRole("tab", { name: "demo_shop.products 2" })).toBeVisible();
+    expect(screen.getByRole("tab", { name: "执行结果 1" })).toBeVisible();
+    expect(screen.getByRole("tab", { name: "执行结果 2" })).toBeVisible();
+    expect(screen.getByRole("tab", { name: "执行结果 3" })).toBeVisible();
     expect(screen.getByTestId("query-result-table-1")).toBeInTheDocument();
 
-    await userEvent.click(screen.getByRole("tab", { name: "demo_shop.orders" }));
+    await userEvent.click(screen.getByRole("tab", { name: "执行结果 2" }));
     expect(screen.getByTestId("query-result-table-2")).toBeInTheDocument();
   });
 
@@ -334,14 +334,14 @@ describe("database-first SQL console editor", () => {
     await userEvent.click(screen.getByRole("button", { name: i18next.t("dbFirst.query.run") }));
     await userEvent.click(screen.getByRole("button", { name: i18next.t("dbFirst.query.run") }));
 
-    expect(screen.getByRole("tab", { name: "demo_shop.products" })).toBeVisible();
-    expect(screen.getByRole("tab", { name: "demo_shop.orders" })).toBeVisible();
-    expect(screen.getByRole("tab", { name: "demo_shop.orders 2" })).toBeVisible();
+    expect(screen.getByRole("tab", { name: "执行结果 1" })).toBeVisible();
+    expect(screen.getByRole("tab", { name: "执行结果 2" })).toBeVisible();
+    expect(screen.getByRole("tab", { name: "执行结果 3" })).toBeVisible();
     expect(screen.getByTestId("query-result-table-3")).toBeInTheDocument();
 
-    await userEvent.click(screen.getByRole("tab", { name: "demo_shop.products" }));
+    await userEvent.click(screen.getByRole("tab", { name: "执行结果 1" }));
     expect(screen.getByTestId("query-result-table-1")).toBeInTheDocument();
-    await userEvent.click(screen.getByRole("tab", { name: "demo_shop.orders" }));
+    await userEvent.click(screen.getByRole("tab", { name: "执行结果 2" }));
     expect(screen.getByTestId("query-result-table-2")).toBeInTheDocument();
   });
 

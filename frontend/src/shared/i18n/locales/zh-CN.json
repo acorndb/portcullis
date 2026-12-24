@@ -1539,7 +1539,7 @@
     },
     "result": {
       "empty": "执行查询后结果将在这里展示",
-      "tabTitle": "结果 {{index}}",
+      "tabTitle": "执行结果 {{index}}",
       "elapsed": "耗时 {{ms}} ms",
       "rowsLoaded": "已读取 {{count}} 行",
       "gridLabel": "查询结果表格",
@@ -2747,7 +2747,7 @@
       "editor": "查询",
       "provisional": "原型数据",
       "run": "运行",
-      "result": "结果",
+      "result": "执行结果",
       "resultEmpty": "运行查询后在这里查看结果",
       "resultMeta": "执行成功 · 12ms",
       "resultSucceeded": "执行成功 · {{elapsed}}ms",

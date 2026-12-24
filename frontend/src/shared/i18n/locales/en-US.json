@@ -1539,7 +1539,7 @@
     },
     "result": {
       "empty": "Run a query to view results",
-      "tabTitle": "Result {{index}}",
+      "tabTitle": "Execution Result {{index}}",
       "elapsed": "{{ms}} ms",
       "rowsLoaded": "{{count}} rows fetched",
       "gridLabel": "Query results",
@@ -2747,7 +2747,7 @@
       "editor": "Query",
       "provisional": "Prototype data",
       "run": "Run",
-      "result": "Result",
+      "result": "Execution Results",
       "resultEmpty": "Run a query to see results here",
       "resultMeta": "Succeeded · 12ms",
       "resultSucceeded": "Succeeded · {{elapsed}}ms",

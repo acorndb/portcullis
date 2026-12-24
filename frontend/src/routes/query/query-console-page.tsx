@@ -5,7 +5,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Download, Loader2, Play, Sparkles, Wand2, Terminal } from "lucide-react";
 import type { DatabaseSummary, QueryResultPage, QuerySchema } from "@/api/generated/client-v1/schemas";
 import { ResultGrid, type ResultTabState } from "@/features/query/result-grid";
-import { buildResultTabLabels, splitSqlStatements } from "@/features/query/query-sql-utils";
+import { splitSqlStatements } from "@/features/query/query-sql-utils";
 import {
   parseResultRows,
   useDatabaseSchemas,
@@ -215,12 +215,9 @@ export default function QueryConsolePage() {
     const parsed = splitSqlStatements(sql);
     const statements =
       parsed.length > 1 && parsed.length <= MAX_BATCH_STATEMENTS ? parsed : [sql];
-    const existingLabels = tabs.flatMap((tab) => (tab.title === undefined ? [] : [tab.title]));
-    const existingCount = existingLabels.length;
-    const labels = buildResultTabLabels(
-      statements.map((statement) => ({ sql: statement, schemaName: schema })),
-      (index) => t("query.result.tabTitle", { index: existingCount + index + 1 }),
-      existingLabels,
+    const existingCount = tabs.length;
+    const labels = statements.map((_, index) =>
+      t("query.result.tabTitle", { index: existingCount + index + 1 }),
     );
     execute.mutate(
       { schemaName: schema, statements },
