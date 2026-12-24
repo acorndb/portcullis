@@ -61,6 +61,18 @@ describe("query-sql-utils", () => {
     ]);
   });
 
+  it("continues duplicate counters from existing result tab labels", () => {
+    const labels = buildResultTabLabels(
+      [
+        { sql: "SELECT * FROM demo.accounts", schemaName: "" },
+        { sql: "SELECT * FROM demo.accounts", schemaName: "" },
+      ],
+      (index) => `Result ${String(index + 1)}`,
+      ["demo.accounts", "demo.accounts 2", "public.users"],
+    );
+    expect(labels).toEqual(["demo.accounts 3", "demo.accounts 4"]);
+  });
+
   it("splits semicolon-delimited statements while ignoring semicolons inside strings and comments", () => {
     expect(
       splitSqlStatements(

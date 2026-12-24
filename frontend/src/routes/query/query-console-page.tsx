@@ -48,7 +48,7 @@ const DEFAULT_SQL = [
   "limit 100;",
 ].join("\n");
 
-function resultTabOf(page: QueryResultPage, title: string | undefined): ResultTabState {
+function resultTabOf(page: QueryResultPage, title: string): ResultTabState {
   return {
     executionId: page.execution_id,
     title,
@@ -215,18 +215,22 @@ export default function QueryConsolePage() {
     const parsed = splitSqlStatements(sql);
     const statements =
       parsed.length > 1 && parsed.length <= MAX_BATCH_STATEMENTS ? parsed : [sql];
+    const existingLabels = tabs.flatMap((tab) => (tab.title === undefined ? [] : [tab.title]));
+    const existingCount = existingLabels.length;
     const labels = buildResultTabLabels(
       statements.map((statement) => ({ sql: statement, schemaName: schema })),
-      (index) => t("query.result.tabTitle", { index: index + 1 }),
+      (index) => t("query.result.tabTitle", { index: existingCount + index + 1 }),
+      existingLabels,
     );
     execute.mutate(
       { schemaName: schema, statements },
       {
         onSuccess: (pages) => {
-          const nextTabs = pages.map((page, index) => resultTabOf(page, labels[index]));
-          setTabs(nextTabs);
+          const nextTabs = pages.map((page, index) =>
+            resultTabOf(page, labels[index] ?? t("query.result.tabTitle", { index: existingCount + index + 1 })),
+          );
+          setTabs((current) => [...current, ...nextTabs]);
           setActiveTabId(nextTabs[0]?.executionId ?? null);
-          setContinuationErrors({});
           void queryClient.invalidateQueries({ queryKey: ["v1", "query", "history", databaseId] });
         },
         onError: (error) => {
@@ -267,7 +271,8 @@ export default function QueryConsolePage() {
     );
   };
 
-  const totalElapsedMs = tabs.reduce((sum, tab) => sum + (tab.elapsedMs ?? 0), 0);
+  const activeTab = tabs.find((tab) => tab.executionId === activeTabId) ?? tabs[0];
+  const activeElapsedMs = activeTab?.elapsedMs ?? 0;
 
   return (
     <PageLayout data-testid="query-console-page">
@@ -396,7 +401,7 @@ export default function QueryConsolePage() {
               <CardTitle className="text-sm">{t("dbFirst.query.result")}</CardTitle>
               {tabs.length > 0 && (
                 <span className="text-muted-foreground text-xs">
-                  {t("dbFirst.query.resultSucceeded", { elapsed: totalElapsedMs })}
+                  {t("dbFirst.query.resultSucceeded", { elapsed: activeElapsedMs })}
                 </span>
               )}
             </CardHeader>

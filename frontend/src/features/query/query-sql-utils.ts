@@ -217,8 +217,9 @@ export function extractQueryTarget(sql: string): QueryStatementTarget {
 export function buildResultTabLabels(
   items: ReadonlyArray<{ sql: string; schemaName: string }>,
   fallbackLabel: (index: number) => string,
+  existingLabels: ReadonlyArray<string> = [],
 ): string[] {
-  const counts = new Map<string, number>();
+  const used = new Set(existingLabels.map((label) => label.toLowerCase()));
   return items.map((item, index) => {
     const target = extractQueryTarget(item.sql);
     let base: string;
@@ -231,9 +232,13 @@ export function buildResultTabLabels(
     } else {
       base = fallbackLabel(index);
     }
-    const key = base.toLowerCase();
-    const seen = (counts.get(key) ?? 0) + 1;
-    counts.set(key, seen);
-    return seen === 1 ? base : `${base} ${String(seen)}`;
+    let label = base;
+    let suffix = 2;
+    while (used.has(label.toLowerCase())) {
+      label = `${base} ${String(suffix)}`;
+      suffix += 1;
+    }
+    used.add(label.toLowerCase());
+    return label;
   });
 }

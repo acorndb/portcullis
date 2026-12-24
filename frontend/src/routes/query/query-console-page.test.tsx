@@ -21,6 +21,7 @@ const consoleFixtures = vi.hoisted(() => ({
   schemas: [{ name: "demo_shop" }],
   tableSchemas: [] as string[],
   executeCalls: [] as Array<{ schemaName: string; statements: string[] }>,
+  executionSeq: 0,
 }));
 
 beforeEach(() => {
@@ -36,6 +37,7 @@ beforeEach(() => {
   consoleFixtures.schemas = [{ name: "demo_shop" }];
   consoleFixtures.tableSchemas = [];
   consoleFixtures.executeCalls = [];
+  consoleFixtures.executionSeq = 0;
   toastError.mockClear();
 });
 
@@ -148,13 +150,16 @@ vi.mock("@/features/query/use-query-console", () => ({
       options?: { onSuccess?: (pages: unknown[]) => void },
     ) => {
       consoleFixtures.executeCalls.push(input);
-      const pages = input.statements.map((_, index) => ({
-        execution_id: index + 1,
+      const pages = input.statements.map((_, index) => {
+        consoleFixtures.executionSeq += 1;
+        return {
+        execution_id: consoleFixtures.executionSeq,
         columns: [{ name: `col_${String(index + 1)}`, type: "string" }],
         rows_json: JSON.stringify([[`row_${String(index + 1)}`]]),
         page: { next_cursor: null, has_more: false },
         elapsed_ms: 5,
-      }));
+        };
+      });
       options?.onSuccess?.(pages);
     },
     isPending: false,
@@ -313,6 +318,29 @@ describe("database-first SQL console editor", () => {
     expect(screen.getByRole("tab", { name: "demo_shop.products 2" })).toBeVisible();
     expect(screen.getByTestId("query-result-table-1")).toBeInTheDocument();
 
+    await userEvent.click(screen.getByRole("tab", { name: "demo_shop.orders" }));
+    expect(screen.getByTestId("query-result-table-2")).toBeInTheDocument();
+  });
+
+  it("keeps results from repeated runs as separate tabs", async () => {
+    renderConsole();
+    const editor = await screen.findByTestId("query-sql-editor");
+    await userEvent.clear(editor);
+    await userEvent.type(editor, "select * from demo_shop.products");
+    await userEvent.click(screen.getByRole("button", { name: i18next.t("dbFirst.query.run") }));
+
+    await userEvent.clear(editor);
+    await userEvent.type(editor, "select * from demo_shop.orders");
+    await userEvent.click(screen.getByRole("button", { name: i18next.t("dbFirst.query.run") }));
+    await userEvent.click(screen.getByRole("button", { name: i18next.t("dbFirst.query.run") }));
+
+    expect(screen.getByRole("tab", { name: "demo_shop.products" })).toBeVisible();
+    expect(screen.getByRole("tab", { name: "demo_shop.orders" })).toBeVisible();
+    expect(screen.getByRole("tab", { name: "demo_shop.orders 2" })).toBeVisible();
+    expect(screen.getByTestId("query-result-table-3")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("tab", { name: "demo_shop.products" }));
+    expect(screen.getByTestId("query-result-table-1")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("tab", { name: "demo_shop.orders" }));
     expect(screen.getByTestId("query-result-table-2")).toBeInTheDocument();
   });
